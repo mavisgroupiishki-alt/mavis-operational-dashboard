@@ -1,7 +1,7 @@
 import tempfile
 import asyncio
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -24,6 +24,10 @@ def test_weekly_telegram_schedule_uses_friday_at_17():
     assert main._scheduled_weekly_report_due(datetime(2026, 10, 9, 17, 0, tzinfo=timezone))
     assert not main._scheduled_weekly_report_due(datetime(2026, 10, 9, 17, 15, tzinfo=timezone))
     assert not main._scheduled_weekly_report_due(datetime(2026, 10, 8, 17, 0, tzinfo=timezone))
+
+
+def test_manual_weekly_report_uses_monday_for_a_selected_friday():
+    assert main.weekly_report_monday(date(2026, 11, 27)).isoformat() == "2026-11-23"
 
 
 def test_ekaterina_is_added_to_bitrix_sales_department_without_removing_existing_departments(monkeypatch):

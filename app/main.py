@@ -312,6 +312,11 @@ def weekly_period(week_start: str) -> tuple[date, date]:
     return monday, monday + timedelta(days=4)
 
 
+def weekly_report_monday(report_date: date) -> date:
+    """Resolve any selected work-week date to that report's Monday."""
+    return report_date - timedelta(days=report_date.weekday())
+
+
 def _month_business_days(month: str) -> int:
     year, month_number = (int(value) for value in month.split("-", 1))
     return sum(
@@ -4462,6 +4467,7 @@ class TelegramReportTestBody(BaseModel):
     report_date: str = ""
     sales_only: bool = False
     latest_private_chat: bool = False
+    weekly: bool = False
 
 
 class TelegramReportScheduleBody(BaseModel):
@@ -4708,6 +4714,12 @@ async def send_test_telegram_reports(body: TelegramReportTestBody):
             except ValueError as exc:
                 raise HTTPException(400, "Дата отчёта должна быть в формате ГГГГ-ММ-ДД") from exc
             report_at = datetime(parsed_date.year, parsed_date.month, parsed_date.day, tzinfo=ZoneInfo(settings.timezone))
+        if body.weekly:
+            selected_date = report_at.date() if report_at else datetime.now(ZoneInfo(settings.timezone)).date()
+            return await deliver_weekly_telegram_report(
+                chat_id,
+                weekly_report_monday(selected_date).isoformat(),
+            )
         return await deliver_telegram_reports(
             chat_id,
             photos_only=body.photos_only,
