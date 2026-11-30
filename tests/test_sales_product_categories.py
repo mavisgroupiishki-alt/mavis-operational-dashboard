@@ -4,8 +4,23 @@ from app.metrics import product_category, sales_product_categories
 
 
 class SalesProductCategoriesTests(unittest.TestCase):
-    def test_known_product_uses_business_category(self):
-        self.assertEqual(product_category("Свидетельство СПК"), "Строительство")
+    def test_known_product_uses_clear_business_category(self):
+        self.assertEqual(product_category("Свидетельство СПК"), "СПК")
+
+    def test_inspection_and_periodicity_of_spk_stay_in_spk(self):
+        self.assertEqual(product_category("ИК СПК"), "СПК")
+        self.assertEqual(product_category("Периодика СПК"), "СПК")
+
+    def test_all_attestation_services_are_combined(self):
+        self.assertEqual(product_category("Аттестация генподряда"), "Аттестации")
+        self.assertEqual(product_category("Подтверждение аттестата"), "Аттестации")
+        self.assertEqual(product_category("Аттестация специалиста"), "Аттестации")
+
+    def test_iso_and_its_inspections_stay_in_management_systems(self):
+        self.assertEqual(product_category("ИК ISO 9001"), "Системы менеджмента")
+        self.assertEqual(product_category("ИК СУОТ ISO 45001"), "Системы менеджмента")
+        self.assertEqual(product_category("ISO 9001"), "Системы менеджмента")
+        self.assertEqual(product_category("ISO 45001"), "Системы менеджмента")
 
     def test_uncommon_product_stays_visible_by_its_bitrix_title(self):
         self.assertEqual(product_category("Разработка документов по ОТ"), "Разработка документов по ОТ")
@@ -15,13 +30,15 @@ class SalesProductCategoriesTests(unittest.TestCase):
         categories = sales_product_categories([
             {"products": [
                 {"category": "Разработка документов по ОТ"},
-                {"category": "Строительство"},
+                {"category": "СПК"},
+                {"category": "Аттестации"},
                 {"category": "Системы менеджмента"},
             ]},
         ])
         self.assertEqual(categories, [
             "Системы менеджмента",
-            "Строительство",
+            "СПК",
+            "Аттестации",
             "Разработка документов по ОТ",
         ])
 
