@@ -374,21 +374,18 @@ async def load_weekly_sales_finance(week_start: str) -> dict:
 
 
 async def _weekly_dashboard_snapshots(week_start: str) -> dict[str, dict]:
-    """Load all monthly dashboard snapshots touched by one Monday–Friday period."""
+    """Refresh all monthly snapshots before calculating a Monday–Friday report."""
     monday, friday = weekly_period(week_start)
     result: dict[str, dict] = {}
     months = {monday.strftime("%Y-%m"), friday.strftime("%Y-%m")}
     for month in months:
-        key = (month, "month", "", "")
-        source_snapshot = cache.get(key)
-        if source_snapshot is None:
-            await warm_snapshot_from_storage(month, "month")
-            source_snapshot = cache.get(key)
-        if source_snapshot is None:
-            schedule_snapshot(month, "month", force=False)
-            raise ReportDeliveryError("Данные дашборда ещё загружаются из Bitrix24; повторите через минуту")
-        result[month] = source_snapshot
-        schedule_snapshot(month, "month", force=True)
+        try:
+            # A weekly report is sent at the end of Friday.  Reading the old
+            # cache and only then starting a background refresh omitted every
+            # Friday sale from the message that was just being assembled.
+            result[month] = await ensure_snapshot(month, "month", force=True)
+        except Exception as exc:
+            raise ReportDeliveryError("Не удалось обновить данные дашборда перед еженедельным отчётом") from exc
     return result
 
 
@@ -2000,7 +1997,8 @@ def _scheduled_report_due(now: datetime) -> bool:
         return False
     # A short window allows a restart at the scheduled minute without
     # producing a late report hours afterwards.
-    return now.hour == 18 and now.minute < 15
+    scheduled_hour = 17 if now.weekday() == 4 else 18
+    return now.hour == scheduled_hour and now.minute < 15
 
 
 def _scheduled_weekly_report_due(now: datetime) -> bool:
@@ -4666,7 +4664,7 @@ async def telegram_report_schedule():
         # an enabled channel report.
         "paused": False,
         "timezone": settings.timezone,
-        "schedule": "Пн–Пт 18:00; еженедельный отчёт в пятницу в 17:00 при включённой настройке",
+        "schedule": "Пн–Чт 18:00; в пятницу ежедневный и еженедельный отчёты в 17:00 при включённой настройке",
     }
 
 

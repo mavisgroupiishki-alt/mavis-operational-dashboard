@@ -10,10 +10,12 @@ from app.daily_sales import archive_snapshot
 from app.storage import Storage
 
 
-def test_telegram_schedule_uses_the_enabled_channel_on_weekdays_at_18():
+def test_telegram_schedule_uses_18_on_weekdays_and_17_on_friday():
     timezone = ZoneInfo("Europe/Minsk")
     assert main._scheduled_report_due(datetime(2026, 10, 8, 18, 0, tzinfo=timezone))
     assert not main._scheduled_report_due(datetime(2026, 10, 8, 18, 15, tzinfo=timezone))
+    assert main._scheduled_report_due(datetime(2026, 10, 9, 17, 0, tzinfo=timezone))
+    assert not main._scheduled_report_due(datetime(2026, 10, 9, 18, 0, tzinfo=timezone))
     assert not main._scheduled_report_due(datetime(2026, 10, 10, 18, 0, tzinfo=timezone))
 
 
@@ -70,6 +72,22 @@ def test_weekly_dashboard_metrics_use_only_monday_to_friday_and_prorate_plan(mon
         "week_start": "2026-11-16", "week_end": "2026-11-20",
         "sales_amount": 23810.0, "sales_count": 26, "weekly_plan": round(110000 * 5 / 21, 2),
     }
+
+
+def test_weekly_snapshots_refresh_before_calculating_friday_metrics(monkeypatch):
+    key = ("2026-11", "month", "", "")
+    stale = {"sales": {"overall": {"total": {"days": {"sales_amount": [0] * 30}}}}}
+    fresh = {"sales": {"overall": {"total": {"days": {"sales_amount": [0] * 26 + [1250] + [0] * 3}}}}}
+    monkeypatch.setattr(main, "cache", {key: stale})
+
+    async def refresh_snapshot(month, period, force=False, **_kwargs):
+        assert (month, period, force) == ("2026-11", "month", True)
+        return fresh
+
+    monkeypatch.setattr(main, "ensure_snapshot", refresh_snapshot)
+    snapshots = asyncio.run(main._weekly_dashboard_snapshots("2026-11-23"))
+
+    assert snapshots["2026-11"] is fresh
 
 
 def test_daily_sales_archive_keeps_first_snapshot_for_a_day():
