@@ -13,7 +13,7 @@ class SalesProductCategoriesTests(unittest.TestCase):
 
     def test_all_attestation_services_are_combined(self):
         self.assertEqual(product_category("Аттестация генподряда"), "Аттестации")
-        self.assertEqual(product_category("Подтверждение аттестата"), "Аттестации")
+        self.assertEqual(product_category("Подтверждение аттестата"), "Подтверждение аттестата")
         self.assertEqual(product_category("Аттестация специалиста"), "Аттестации")
 
     def test_iso_and_its_inspections_stay_in_management_systems(self):
@@ -32,6 +32,7 @@ class SalesProductCategoriesTests(unittest.TestCase):
                 {"category": "Разработка документов по ОТ"},
                 {"category": "СПК"},
                 {"category": "Аттестации"},
+                {"category": "Подтверждение аттестата"},
                 {"category": "Системы менеджмента"},
             ]},
         ])
@@ -39,6 +40,7 @@ class SalesProductCategoriesTests(unittest.TestCase):
             "Системы менеджмента",
             "СПК",
             "Аттестации",
+            "Подтверждение аттестата",
             "Разработка документов по ОТ",
         ])
 
