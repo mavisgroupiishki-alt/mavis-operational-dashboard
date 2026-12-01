@@ -780,6 +780,24 @@ def clean_revenue_payment_rows(payload: dict) -> list[dict]:
     return sorted(rows, key=lambda row: (row["date"], row["deal_title"], row["deal_id"]))
 
 
+def clean_revenue_returns(payload: dict) -> list[dict]:
+    """Normalize documented period returns for a separate dashboard card."""
+    rows = []
+    for source in payload.get("returnsInPeriod") or []:
+        if not isinstance(source, dict):
+            continue
+        booked = str(source.get("date") or "")[:10]
+        counterparty = str(source.get("counterparty") or "").strip()
+        try:
+            datetime.strptime(booked, "%Y-%m-%d")
+            amount = float(source.get("amount"))
+        except (TypeError, ValueError):
+            continue
+        if counterparty and math.isfinite(amount) and amount > 0:
+            rows.append({"date": booked, "counterparty": counterparty[:500], "amount": round(amount, 2)})
+    return sorted(rows, key=lambda row: (row["date"], row["counterparty"]))
+
+
 async def enrich_clean_revenue_deal_rows(month: str, rows: list[dict]) -> list[dict]:
     """Attach the dashboard's exact sales-group classification to ledger rows."""
     if not rows:
@@ -864,6 +882,13 @@ async def load_clean_revenue(month: str):
             return {"status": "unavailable", "value": None, "reason": "source_invalid_payload"}
         deal_revenue_rows = await enrich_clean_revenue_deal_rows(month, clean_revenue_deal_rows(payload))
         payment_revenue_rows = await enrich_clean_revenue_deal_rows(month, clean_revenue_payment_rows(payload))
+        returns_in_period = clean_revenue_returns(payload)
+        try:
+            returns_amount = float(payload.get("returnsAmount") or 0)
+        except (TypeError, ValueError):
+            returns_amount = 0.0
+        if not math.isfinite(returns_amount) or returns_amount < 0:
+            returns_amount = 0.0
         result = {
             "status": "online",
             "value": round(value, 2),
@@ -873,6 +898,8 @@ async def load_clean_revenue(month: str):
             "contractor_bank_transactions": [],
             # Recover gross receipts before the deal-based contractor reserve.
             "incoming_amount": round(value + contractor_amount, 2),
+            "returns_amount": round(returns_amount, 2),
+            "returns_in_period": returns_in_period,
             "date_from": str(payload.get("dateFrom") or date_from),
             "date_to": str(payload.get("dateTo") or date_to),
             "generated_at": str(payload.get("generatedAt") or ""),

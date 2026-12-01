@@ -28,6 +28,28 @@ class CleanRevenuePresentationTests(unittest.TestCase):
         self.assertEqual(result["deal_basis_value"], 63930)
         self.assertEqual(result["contractor_bank_transactions"][0]["counterparty"], "ОСОС")
 
+    def test_documented_returns_are_preserved_separately_from_net_revenue(self):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {
+            "ok": True, "cleanRevenue": 900, "contractorAmount": 0,
+            "returnsAmount": 3000,
+            "returnsInPeriod": [{"date": "2026-11-23", "counterparty": "Игинтол", "amount": 3000}],
+        }
+        session = MagicMock(); session.get = AsyncMock(return_value=response)
+        context = MagicMock(); context.__aenter__ = AsyncMock(return_value=session); context.__aexit__ = AsyncMock(return_value=None)
+        with (
+            patch.object(main, "settings", replace(main.settings, clean_revenue_url="https://example.test/finance", clean_revenue_token="test")),
+            patch.object(main.httpx, "AsyncClient", return_value=context),
+            patch.object(main, "clean_revenue_cache", {}),
+            patch.object(main, "enrich_clean_revenue_deal_rows", new=AsyncMock(return_value=[])),
+        ):
+            result = asyncio.run(main.load_clean_revenue("2026-11"))
+
+        self.assertEqual(result["value"], 900)
+        self.assertEqual(result["incoming_amount"], 900)
+        self.assertEqual(result["returns_amount"], 3000)
+        self.assertEqual(result["returns_in_period"], [{"date": "2026-11-23", "counterparty": "Игинтол", "amount": 3000.0}])
+
     def test_missing_bank_data_is_not_displayed_as_zero(self):
         response = MagicMock(status_code=200)
         response.json.return_value = {"ok": True, "cleanRevenue": 100, "contractorAmount": 10}

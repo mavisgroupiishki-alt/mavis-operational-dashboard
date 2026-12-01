@@ -225,7 +225,7 @@ function financeIsAvailable(finance=state?.clean_revenue||{}){return ["online","
 function cleanRevenueCaption(){
   const finance=state?.clean_revenue||{};
   if(finance.status==="deal_amount")return "Сумма успешных сделок Bitrix (OPPORTUNITY)";
-  if(finance.status==="online")return "Поступления минус подрядчики по графику платежей";
+  if(finance.status==="online")return "Поступления минус подрядчики и возвраты периода";
   if(finance.status==="stale")return "Последняя подтверждённая чистая выручка; источник обновляется";
   if(finance.status==="not_configured")return "Источник чистой выручки ещё не подключён";
   return "Чистая выручка временно недоступна";
@@ -254,7 +254,7 @@ function financialSalesMetrics(s){
 function incomingRevenueCaption(){
   const finance=state?.clean_revenue||{};
   if(finance.status==="deal_amount")return "Сумма успешных сделок Bitrix (OPPORTUNITY)";
-  if(finance.status==="online")return "Подтверждённые поступления из «Графика платежей»";
+  if(finance.status==="online")return "Подтверждённые поступления за вычетом возвратов периода";
   if(finance.status==="stale")return "Последняя подтверждённая сумма: чистая выручка + подрядчики";
   return "Сумма CRM до восстановления финансового источника";
 }
@@ -271,6 +271,13 @@ function salesSummaryMetric(title,value,type,plan,note="",showPlan=true,financeD
   const completion=hasFact&&hasPlan?`Выполнение ${pct(Number(value)/Number(plan)*100)}`:"Выполнение —";
   const drill=financeDrill?` class="clickable" data-finance-drill="${attr(financeDrill)}" role="button" tabindex="0" title="Открыть список сделок"`:"";
   return `<div${drill}><span>${esc(title)}</span><strong>${hasFact?format(value,type):"—"}</strong>${note?`<small>${esc(note)}</small>`:""}${showPlan?`<small class="rnp-summary-plan">План ${hasPlan?format(plan,type):"—"} · ${completion}</small>`:""}</div>`;
+}
+function returnsInPeriodMetric(){
+  const finance=state?.clean_revenue||{},amount=financeValue("returns_amount");
+  if(amount===null||amount<=0)return "";
+  const rows=Array.isArray(finance.returns_in_period)?finance.returns_in_period:[];
+  const note=rows.length?`${fmt(rows.length)} возвратов · открыть список`:"Возвраты периода";
+  return salesSummaryMetric("Возвраты в периоде",amount,"money",0,note,false,"returns");
 }
 function preplanSummaryMetric(preplan={}){
   const amount=Number(preplan.amount||0),count=Number(preplan.count||0);
@@ -996,6 +1003,11 @@ function rnpCleanRevenueWeekTable(cfg){
 }
 function openFinanceDrill(kind,group="",week="",period=""){
   const finance=state?.clean_revenue||{};
+  if(kind==="returns"){
+    const rows=(finance.returns_in_period||[]).map(row=>({title:row.counterparty||"Возврат",group:"Возврат в периоде",source:"Платёжный календарь",date:row.date,amount:-Math.abs(Number(row.amount||0)),stage:"Возврат клиенту"}));
+    drillMeta={scope:"finance",metric:kind};drillRows=rows;drillOffset=rows.length;drillTotal=rows.length;
+    $("#drillSearch").value="";$("#drillTitle").textContent="Возвраты в периоде";$("#drillSubtitle").textContent="Возвраты вычтены из чистой выручки и поступлений отдела продаж";$("#drillDialog").showModal();renderDrillRows();return;
+  }
   if(kind==="contractor_bank"){
     const rows=(finance.contractor_bank_transactions||[]).map(row=>({title:row.counterparty||"Подрядчик",group:row.counterparty||"Подрядчик",source:"Банковские выплаты",date:row.date,amount:row.amount,stage:row.details||"Оплата подрядчику"}));
     drillMeta={scope:"finance",metric:kind};drillRows=rows;drillOffset=rows.length;drillTotal=rows.length;
@@ -1278,13 +1290,13 @@ function renderSales(){
     ${salesTodayCard()}
 
     <div class="rnp-overall-strip">
-      ${legacy?salesSummaryMetric("Сумма продаж",financial.incoming,"money",cleanRevenuePlan,incomingRevenueCaption(),true):`${salesSummaryMetric("Общая сумма поступлений",financial.incoming,"money",0,incomingRevenueCaption(),false,"incoming")}${salesSummaryMetric("Чистая выручка",cleanRevenue,"money",cleanRevenuePlan,cleanRevenueCaption(),true,"clean")}${salesSummaryMetric("Подрядчики",contractors,"money",0,contractorCaption(),false,"contractor")}${salesSummaryMetric("Подрядчики по банку",bankContractors,"money",0,"Фактические выплаты по банку",false,"contractor_bank")}`}
+      ${legacy?salesSummaryMetric("Сумма продаж",financial.incoming,"money",cleanRevenuePlan,incomingRevenueCaption(),true):`${salesSummaryMetric("Общая сумма поступлений",financial.incoming,"money",0,incomingRevenueCaption(),false,"incoming")}${salesSummaryMetric("Чистая выручка",cleanRevenue,"money",cleanRevenuePlan,cleanRevenueCaption(),true,"clean")}${returnsInPeriodMetric()}${salesSummaryMetric("Подрядчики",contractors,"money",0,contractorCaption(),false,"contractor")}${salesSummaryMetric("Подрядчики по банку",bankContractors,"money",0,"Фактические выплаты по банку",false,"contractor_bank")}`}
       ${preplanSummaryMetric(preplan)}
       ${salesSummaryMetric("Продажи месяца",x.sales,"num",salesPlan)}
       ${salesSummaryMetric("Средний чек",financial.averageCheck,"money",averageCheckPlan)}
     </div>
 
-    <div class="sales-semantics-note"><strong>Финансовая логика:</strong> ${legacy?"июль и август 2026 считаются по сумме успешных сделок Bitrix (OPPORTUNITY): контура «Чистой выручки» тогда ещё не было.":"чистая выручка = подтверждённые поступления минус подрядчики по графику платежей. Выплаты подрядчикам по банку показаны отдельно."}</div>
+    <div class="sales-semantics-note"><strong>Финансовая логика:</strong> ${legacy?"июль и август 2026 считаются по сумме успешных сделок Bitrix (OPPORTUNITY): контура «Чистой выручки» тогда ещё не было.":"чистая выручка = подтверждённые поступления минус подрядчики и возвраты периода. Выплаты подрядчикам по банку показаны отдельно."}</div>
     ${salesOverdueSchedule()}
     ${reactivationBlock()}
     <div class="rnp-three-blocks">${RNP_GROUPS.map(rnpBlock).join("")}</div>
