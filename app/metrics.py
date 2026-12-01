@@ -1157,6 +1157,30 @@ def production_expert_id(deal: Dict[str, Any], closed_success: bool = False) -> 
     return deal.get("ASSIGNED_BY_ID")
 
 
+def recruitment_field(meta):
+    """Find the Bitrix deal field by its configured label, never guess its ID."""
+    for code, field in (meta.get("deal_fields") or {}).items():
+        labels = [norm_text(field.get(key)) for key in ("title", "formLabel", "listLabel", "filterLabel")]
+        if any(label.rstrip("? :") in ("нужен подбор", "нужен ли подбор") for label in labels):
+            return code
+    return None
+
+
+def recruitment_required(meta, deal):
+    code = recruitment_field(meta)
+    if not code:
+        return None
+    raw = deal.get(code)
+    value = enum_label(meta, code, raw)
+    values = value if isinstance(value, list) else [value]
+    if any(norm_text(v) in ("да", "yes", "y", "true") for v in values):
+        return True
+    field = (meta.get("deal_fields") or {}).get(code, {})
+    if field.get("type") == "boolean":
+        return raw is True or str(raw).lower() in ("1", "y", "true", "да")
+    return False if raw not in (None, "", []) else None
+
+
 def prod_item(client, meta, d, tz, month_start, next_start, role="production", closed_success=False):
     created = parse_dt(d.get("DATE_CREATE"), tz)
     modified = parse_dt(d.get("DATE_MODIFY"), tz)
@@ -1165,12 +1189,16 @@ def prod_item(client, meta, d, tz, month_start, next_start, role="production", c
     expected = parse_dt(d.get(F_EXPECTED_CLOSE), tz)
     service = d.get(F_SERVICE) or "Не указано"
     norm_name, norm_spec = match_norm_name(str(service))
-    prod_days = business_days(prod_start, close)
     full_days = calendar_days(created, close)
+    successful = str(d.get("STAGE_ID") or "") == PROD_WON
+    prod_days = full_days if successful else None
     norm_days = num((norm_spec or {}).get("norm_days")) if norm_spec else 0
+    needs_recruitment = recruitment_required(meta, d) if norm_name == "Аттестация" else None
+    if needs_recruitment is True:
+        norm_days = 45
     # Norms introduced on 01.10.2026 apply only to newly created production deals.
     # Older cards retain historical cycle duration but are not graded against this SLA.
-    norm_eligible = bool(created and created.date() >= date(2026, 10, 1))
+    norm_eligible = bool(successful and created and close and close >= created and created.date() >= date(2026, 10, 1))
     in_norm = (prod_days <= norm_days) if norm_eligible and prod_days is not None and norm_days > 0 else None
     # Причина зависания: актуальное поле имеет приоритет.
     # Старое поле используем только как fallback, чтобы одна сделка
@@ -1191,7 +1219,7 @@ def prod_item(client, meta, d, tz, month_start, next_start, role="production", c
         # воронку. Текущая нужна, чтобы подтвердить целевую воронку сделки.
         "funnel_id": str(d.get("CATEGORY_ID") or ""),
         "service": str(service), "norm_name": norm_name, "complexity": (norm_spec or {}).get("complexity"),
-        "base_bonus": num((norm_spec or {}).get("base_bonus")), "norm_days": norm_days,
+        "base_bonus": num((norm_spec or {}).get("base_bonus")), "norm_days": norm_days, "needs_recruitment": needs_recruitment, "norm_calendar_days": prod_days,
         "category": product_category(str(service)), "expert": user_name(meta, production_expert_id(d, closed_success)),
         "stage": stage_name(meta, d.get("STAGE_ID"), "DEAL_STAGE_28" if role == "production" else "DEAL_STAGE_30"), "stage_id": d.get("STAGE_ID"), "amount": round(money(d), 2),
         "created": created.isoformat() if created else None, "modified": modified.isoformat() if modified else None,
@@ -1384,6 +1412,8 @@ async def load_production(client, month_key: str, period: str, meta: Dict[str, A
     tz = ZoneInfo(tz_name)
     now = datetime.now(tz)
     arrival_end = observed_period_end(range_end, now)
+    recruitment = recruitment_field(meta)
+    production_select = list(dict.fromkeys(DEAL_SELECT + ([recruitment] if recruitment else [])))
 
     # «Пришло в производство» = карточка создана в воронке производства.
     # F_PROD_START is the planned start of work, not the transfer date; it
@@ -1393,11 +1423,11 @@ async def load_production(client, month_key: str, period: str, meta: Dict[str, A
         "CATEGORY_ID": PROD_CATEGORY,
         ">=DATE_CREATE": iso(range_start),
         "<DATE_CREATE": iso(arrival_end),
-    }, DEAL_SELECT)
-    closed_task = client.deal_list({"CATEGORY_ID": PROD_CATEGORY, "STAGE_ID": PROD_WON, ">=CLOSEDATE": iso(range_start), "<CLOSEDATE": iso(range_end)}, DEAL_SELECT)
-    returns_task = client.deal_list({"CATEGORY_ID": PROD_CATEGORY, "STAGE_ID": PROD_RETURN, ">=CLOSEDATE": iso(range_start), "<CLOSEDATE": iso(range_end)}, DEAL_SELECT)
-    active_task = client.deal_list({"CATEGORY_ID": PROD_CATEGORY, "CLOSED": "N"}, DEAL_SELECT)
-    production_at_start_task = client.deal_list({"CATEGORY_ID": PROD_CATEGORY, "<DATE_CREATE": iso(month_start)}, DEAL_SELECT)
+    }, production_select)
+    closed_task = client.deal_list({"CATEGORY_ID": PROD_CATEGORY, "STAGE_ID": PROD_WON, ">=CLOSEDATE": iso(range_start), "<CLOSEDATE": iso(range_end)}, production_select)
+    returns_task = client.deal_list({"CATEGORY_ID": PROD_CATEGORY, "STAGE_ID": PROD_RETURN, ">=CLOSEDATE": iso(range_start), "<CLOSEDATE": iso(range_end)}, production_select)
+    active_task = client.deal_list({"CATEGORY_ID": PROD_CATEGORY, "CLOSED": "N"}, production_select)
+    production_at_start_task = client.deal_list({"CATEGORY_ID": PROD_CATEGORY, "<DATE_CREATE": iso(month_start)}, production_select)
     comment_field = potential_return_field(meta)
     dormant_select = list(dict.fromkeys(DEAL_SELECT + ([comment_field] if comment_field else [])))
     dormant_task = client.deal_list({"CATEGORY_ID": DORMANT_CATEGORY, "CLOSED": "N"}, dormant_select)

@@ -313,7 +313,6 @@ def weekly_period(week_start: str) -> tuple[date, date]:
 
 
 def weekly_report_monday(report_date: date) -> date:
-    """Resolve any selected work-week date to that report's Monday."""
     return report_date - timedelta(days=report_date.weekday())
 
 
@@ -385,9 +384,6 @@ async def _weekly_dashboard_snapshots(week_start: str) -> dict[str, dict]:
     months = {monday.strftime("%Y-%m"), friday.strftime("%Y-%m")}
     for month in months:
         try:
-            # A weekly report is sent at the end of Friday.  Reading the old
-            # cache and only then starting a background refresh omitted every
-            # Friday sale from the message that was just being assembled.
             result[month] = await ensure_snapshot(month, "month", force=True)
         except Exception as exc:
             raise ReportDeliveryError("Не удалось обновить данные дашборда перед еженедельным отчётом") from exc
@@ -1704,12 +1700,13 @@ def _stuck_breakdown(month, details, flow):
                 if label.isupper(): label = label[:1] + label[1:].lower()
                 names.add(label)
             for label in names or {"Причина не указана"}:
-                item = acc.setdefault(label, {"name": label, "count": 0, "amount": 0})
+                item = acc.setdefault(label, {"name": label, "count": 0, "amount": 0, "ids": []})
+                item["ids"].append(str(row.get("id")))
                 item["count"] += 1
                 item["amount"] += float(row.get("amount") or 0)
         return sorted(acc.values(), key=lambda item: (-item["count"], item["name"]))
     def totals(rows):
-        return {"count": len(rows), "amount": round(sum(float(r.get("amount") or 0) for r in rows), 2), "companies": len({r.get("company_id") for r in rows if r.get("company_id")}), "reasons": reasons(rows)}
+        return {"count": len(rows), "amount": round(sum(float(r.get("amount") or 0) for r in rows), 2), "companies": len({r.get("company_id") for r in rows if r.get("company_id")}), "reasons": reasons(rows), "ids": [str(r["id"]) for r in rows if r.get("id")]}
     def group(name):
         rows = [r for r in current if name == "all" or dormant_group(r.get("stage")) == name]
         a = [r for r in to_prod if name == "all" or dormant_group(r.get("source_stage")) == name]
@@ -1724,6 +1721,7 @@ def _stuck_breakdown(month, details, flow):
         return result
     potential = [r for r in current if str(r.get("stage") or "").strip().lower() == "потенциальный возврат"]
     return {**{name: group(name) for name in ("all", "active", "inactive", "unknown")},
+            "deals": {str(r["id"]): {k: r.get(k) for k in ("id", "title", "company", "service", "expert", "amount", "url", "stage")} for r in current + to_prod + to_return if r.get("id")},
             "legacy": legacy, "potential": [{k: r.get(k) for k in ("id", "title", "company", "service", "expert", "amount", "url", "stuck_reasons", "potential_return_comment", "potential_return_comment_available")} for r in potential]}
 
 
@@ -4716,10 +4714,7 @@ async def send_test_telegram_reports(body: TelegramReportTestBody):
             report_at = datetime(parsed_date.year, parsed_date.month, parsed_date.day, tzinfo=ZoneInfo(settings.timezone))
         if body.weekly:
             selected_date = report_at.date() if report_at else datetime.now(ZoneInfo(settings.timezone)).date()
-            return await deliver_weekly_telegram_report(
-                chat_id,
-                weekly_report_monday(selected_date).isoformat(),
-            )
+            return await deliver_weekly_telegram_report(chat_id, weekly_report_monday(selected_date).isoformat())
         return await deliver_telegram_reports(
             chat_id,
             photos_only=body.photos_only,
