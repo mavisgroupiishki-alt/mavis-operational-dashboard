@@ -17,10 +17,8 @@ class SalesProductCategoriesTests(unittest.TestCase):
         self.assertEqual(product_category("Аттестация специалиста"), "Аттестации")
 
     def test_iso_and_its_inspections_stay_in_management_systems(self):
-        self.assertEqual(product_category("ИК ISO 9001"), "Системы менеджмента")
-        self.assertEqual(product_category("ИК СУОТ ISO 45001"), "Системы менеджмента")
-        self.assertEqual(product_category("ISO 9001"), "Системы менеджмента")
-        self.assertEqual(product_category("ISO 45001"), "Системы менеджмента")
+        for product in ("ИК ISO 9001", "ИК СУОТ ISO 45001", "ISO 9001", "ISO 45001"):
+            self.assertEqual(product_category(product), "Системы менеджмента")
 
     def test_uncommon_product_stays_visible_by_its_bitrix_title(self):
         self.assertEqual(product_category("Разработка документов по ОТ"), "Разработка документов по ОТ")

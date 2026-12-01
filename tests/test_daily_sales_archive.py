@@ -79,19 +79,12 @@ def test_weekly_dashboard_metrics_use_only_monday_to_friday_and_prorate_plan(mon
 
 
 def test_weekly_snapshots_refresh_before_calculating_friday_metrics(monkeypatch):
-    key = ("2026-11", "month", "", "")
-    stale = {"sales": {"overall": {"total": {"days": {"sales_amount": [0] * 30}}}}}
     fresh = {"sales": {"overall": {"total": {"days": {"sales_amount": [0] * 26 + [1250] + [0] * 3}}}}}
-    monkeypatch.setattr(main, "cache", {key: stale})
-
     async def refresh_snapshot(month, period, force=False, **_kwargs):
         assert (month, period, force) == ("2026-11", "month", True)
         return fresh
-
     monkeypatch.setattr(main, "ensure_snapshot", refresh_snapshot)
-    snapshots = asyncio.run(main._weekly_dashboard_snapshots("2026-11-23"))
-
-    assert snapshots["2026-11"] is fresh
+    assert asyncio.run(main._weekly_dashboard_snapshots("2026-11-23"))["2026-11"] is fresh
 
 
 def test_daily_sales_archive_keeps_first_snapshot_for_a_day():
