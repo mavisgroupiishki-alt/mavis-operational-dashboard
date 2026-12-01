@@ -14,6 +14,12 @@ class SalesSummaryPlansTest(unittest.TestCase):
         self.assertIn('salesSummaryMetric("Чистая выручка периода",cleanRevenuePeriod,"money",0,"Без переходящих корректировок",false,"clean")', source)
         self.assertIn("function carryoverMetric", source)
         self.assertIn("function commissionCorrectionMetric", source)
+        self.assertIn("Фактический подрядчик ещё не зафиксирован", source)
+        self.assertIn("Корректировок пока нет", source)
+        carryover = source.split("function carryoverMetric()", 1)[1].split("function commissionCorrectionMetric()", 1)[0]
+        commission = source.split("function commissionCorrectionMetric()", 1)[1].split("function preplanSummaryMetric", 1)[0]
+        self.assertNotIn("if(net===null)return", carryover)
+        self.assertNotIn("if(!rows.length)return", commission)
         self.assertIn('salesSummaryMetric("Подрядчики",contractors,"money",0,contractorCaption(),false,"contractor")', source)
         self.assertIn('financeValue("contractor_amount")', source)
         self.assertIn('salesSummaryMetric("Подрядчики по банку",bankContractors', source)

@@ -280,19 +280,22 @@ function returnsInPeriodMetric(){
   return salesSummaryMetric("Возвраты в периоде",amount,"money",0,note,false,"returns");
 }
 function carryoverMetric(){
-  const finance=state?.clean_revenue||{},net=financeValue("carryover_net");
-  if(net===null)return "";
+  const finance=state?.clean_revenue||{},net=financeValue("carryover_net"),online=finance.status==="online";
   const credit=Math.max(0,Number(finance.carryover_credit||0)),debit=Math.max(0,Number(finance.carryover_debit||0));
   const rows=Array.isArray(finance.carryover_rows)?finance.carryover_rows:[];
-  const note=`Кредит ${money(credit)} · дебет ${money(debit)} · ${fmt(rows.length)} событий`;
-  return salesSummaryMetric("Переходящий остаток",net,"money",0,note,false,"carryover");
+  const note=rows.length
+    ?`Кредит ${money(credit)} · дебет ${money(debit)} · ${fmt(rows.length)} событий`
+    :"Фактический подрядчик ещё не зафиксирован";
+  return salesSummaryMetric("Переходящий остаток",net===null&&online?0:net,"money",0,note,false,"carryover");
 }
 function commissionCorrectionMetric(){
   const finance=state?.clean_revenue||{},rows=Array.isArray(finance.carryover_rows)?finance.carryover_rows:[];
-  if(!rows.length)return "";
-  const amount=financeValue("commission_correction");
+  const amount=financeValue("commission_correction"),online=finance.status==="online";
   const calculated=rows.filter(row=>row.commission_correction!==null&&row.commission_correction!==undefined&&Number.isFinite(Number(row.commission_correction))).length;
-  return salesSummaryMetric("Корректировка комиссии",amount,"money",0,`${fmt(calculated)} из ${fmt(rows.length)} строк по ставке месяца первоначальной оплаты`,false,"commission_correction");
+  const note=rows.length
+    ?`${fmt(calculated)} из ${fmt(rows.length)} строк по ставке месяца первоначальной оплаты`
+    :"Корректировок пока нет";
+  return salesSummaryMetric("Корректировка комиссии",amount===null&&online?0:amount,"money",0,note,false,"commission_correction");
 }
 function preplanSummaryMetric(preplan={}){
   const amount=Number(preplan.amount||0),count=Number(preplan.count||0);
@@ -2380,7 +2383,7 @@ window.addEventListener("DOMContentLoaded",()=>{
     const b=document.createElement("span");
     b.id="buildMarker";
     b.className="build-marker";
-    b.textContent="v3.6.51";
+    b.textContent="v3.6.52";
     top.appendChild(b);
   }
 });
