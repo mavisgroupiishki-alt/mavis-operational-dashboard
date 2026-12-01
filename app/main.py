@@ -46,7 +46,12 @@ from .production_date_confirmation import register as register_production_date_c
 from .personal_workspace import _comment_follow_up_date, build_personal_workday
 from .sales_team import SALES_BI_MANAGERS
 from .cabinet_ui import cabinet_html
-from .cabinet_payroll import register as register_cabinet_payroll, settings_key as payroll_settings_key
+from .cabinet_payroll import (
+    register as register_cabinet_payroll,
+    settings_key as payroll_settings_key,
+    ledger_key as payroll_ledger_key,
+    calculate as calculate_payroll,
+)
 from .settings import settings
 from .storage import Storage
 from .telegram_reports import (
@@ -85,7 +90,7 @@ clean_revenue_cache = {}
 clean_revenue_cache_time = {}
 clean_revenue_tasks = {}
 clean_revenue_failures = {}
-CLEAN_REVENUE_CALCULATION_VERSION = "returns-period-v4"
+CLEAN_REVENUE_CALCULATION_VERSION = "returns-period-v5"
 telegram_bi_capture_lock = asyncio.Lock()
 telegram_report_scheduler_task = None
 logger = logging.getLogger(__name__)
@@ -799,6 +804,135 @@ def clean_revenue_returns(payload: dict) -> list[dict]:
     return sorted(rows, key=lambda row: (row["date"], row["counterparty"]))
 
 
+def clean_revenue_carryover_rows(payload: dict) -> list[dict]:
+    """Normalize immutable actual-contractor deltas for dashboard drill-down.
+
+    These entries are booked in the month the production fact was entered, not
+    retroactively in the month of the client's receipt.
+    """
+    portal = client.portal if str(client.webhook or "").startswith("https://") else ""
+    rows = []
+    for source in payload.get("carryoverRows") or []:
+        if not isinstance(source, dict):
+            continue
+        deal_id = str(source.get("dealId") or "").strip()
+        booked = str(source.get("date") or "")[:10]
+        try:
+            datetime.strptime(booked, "%Y-%m-%d")
+            delta = float(source.get("delta"))
+            reserve = float(source.get("planReserve") or 0)
+            actual = float(source.get("actualAmount") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not (deal_id.isdigit() and math.isfinite(delta) and math.isfinite(reserve) and math.isfinite(actual) and abs(delta) > 0.009):
+            continue
+        rows.append({
+            "fact_id": str(source.get("factId") or ""),
+            "deal_id": deal_id,
+            "date": booked,
+            "event_kind": str(source.get("eventKind") or "initial")[:100],
+            "contractor": str(source.get("contractor") or "Не указан")[:500],
+            "plan_reserve": round(reserve, 2),
+            "actual_amount": round(actual, 2),
+            "delta": round(delta, 2),
+            "manager_id": str(source.get("managerId") or ""),
+            "manager_name": str(source.get("managerName") or ""),
+            "origin_payment_date": str(source.get("originPaymentDate") or "")[:10],
+            "url": f"{portal}/crm/deal/details/{deal_id}/" if portal else "",
+        })
+    return sorted(rows, key=lambda row: (row["date"], row["fact_id"]))
+
+
+def commission_correction_snapshot_key(fact_id: str) -> str:
+    return f"commission_correction_snapshot_v1:{fact_id}"
+
+
+async def enrich_carryover_commission_rows(month: str, rows: list[dict]) -> list[dict]:
+    """Attach a reproducible *preview* of manager commission corrections.
+
+    The correction uses the payroll rules and approved ledger from the month of
+    the original client payment.  When that month has no saved payroll setup,
+    no amount is invented: the row remains visible with an explicit reason.
+    """
+    if not rows:
+        return []
+    deal_ids = list(dict.fromkeys(row["deal_id"] for row in rows if row.get("deal_id")))
+    try:
+        meta = await client.meta()
+        deals = []
+        for offset in range(0, len(deal_ids), 50):
+            deals.extend(await client.deal_list({"@ID": deal_ids[offset:offset + 50]}, DEAL_SELECT) or [])
+        by_id = {str(deal.get("ID") or ""): deal for deal in deals}
+    except Exception:
+        meta, by_id = {}, {}
+
+    payroll_cache: dict[tuple[str, str], dict] = {}
+    result = []
+    for row in rows:
+        deal = by_id.get(row["deal_id"]) or {}
+        manager_id = str(row.get("manager_id") or deal.get("ASSIGNED_BY_ID") or "")
+        manager_name = str(row.get("manager_name") or user_name(meta, manager_id) or "")
+        source = source_name(meta, deal) if deal else ""
+        category = "cold" if any(token in str(source).casefold() for token in ("холод", "cold")) else "warm"
+        origin_month = str(row.get("origin_payment_date") or "")[:7] or month
+        preview_rate = None
+        preview_amount = None
+        preview_reason = "Не определён менеджер продажи"
+        fact_id = str(row.get("fact_id") or "")
+        snapshot = storage.get_setting(commission_correction_snapshot_key(fact_id), None) if fact_id else None
+        if isinstance(snapshot, dict) and isinstance(snapshot.get("rate"), (int, float)):
+            preview_rate = float(snapshot["rate"])
+            preview_amount = round(float(row["delta"]) * preview_rate / 100, 2)
+            preview_reason = "Зафиксированная ставка месяца первоначальной оплаты"
+            result.append({
+                **row,
+                "manager_id": str(snapshot.get("manager_id") or manager_id),
+                "manager_name": str(snapshot.get("manager_name") or manager_name),
+                "commission_category": str(snapshot.get("category") or category),
+                "commission_rate": preview_rate,
+                "commission_correction": preview_amount,
+                "commission_note": preview_reason,
+            })
+            continue
+        if manager_id:
+            key = (manager_id, origin_month)
+            if key not in payroll_cache:
+                config = storage.get_setting(payroll_settings_key(manager_id, origin_month), None)
+                ledger = storage.get_setting(payroll_ledger_key(manager_id, origin_month), [])
+                if isinstance(config, dict):
+                    payroll_cache[key] = calculate_payroll(
+                        origin_month, config, ledger if isinstance(ledger, list) else [], [],
+                    )
+                else:
+                    payroll_cache[key] = {}
+            payroll = payroll_cache[key]
+            if payroll.get("rates_enabled"):
+                preview_rate = float(payroll["cold_rate"] if category == "cold" else payroll["warm_rate"])
+                preview_amount = round(float(row["delta"]) * preview_rate / 100, 2)
+                preview_reason = "Предварительно: ставка из сохранённого расчёта месяца первоначальной оплаты"
+                if fact_id:
+                    storage.set_setting(commission_correction_snapshot_key(fact_id), {
+                        "rate": preview_rate,
+                        "category": category,
+                        "manager_id": manager_id,
+                        "manager_name": manager_name,
+                        "origin_month": origin_month,
+                    })
+                    preview_reason = "Зафиксированная ставка месяца первоначальной оплаты"
+            else:
+                preview_reason = "В месяце первоначальной оплаты не зафиксирована активная шкала комиссии"
+        result.append({
+            **row,
+            "manager_id": manager_id,
+            "manager_name": manager_name,
+            "commission_category": category,
+            "commission_rate": preview_rate,
+            "commission_correction": preview_amount,
+            "commission_note": preview_reason,
+        })
+    return result
+
+
 async def enrich_clean_revenue_deal_rows(month: str, rows: list[dict]) -> list[dict]:
     """Attach the dashboard's exact sales-group classification to ledger rows."""
     if not rows:
@@ -877,13 +1011,25 @@ async def load_clean_revenue(month: str):
             return {"status": "unavailable", "value": None, "reason": f"source_http_{response.status_code}{safe_suffix}"}
         if not isinstance(payload, dict):
             return {"status": "unavailable", "value": None, "reason": "source_invalid_payload"}
-        value = float(payload.get("cleanRevenue"))
+        period_value = float(payload.get("cleanRevenuePeriod", payload.get("cleanRevenue")))
         contractor_amount = float(payload.get("contractorAmount"))
-        if not payload.get("ok") or not math.isfinite(value) or not math.isfinite(contractor_amount):
+        carryover_credit = float(payload.get("carryoverCredit") or 0)
+        carryover_debit = float(payload.get("carryoverDebit") or 0)
+        carryover_net = float(payload.get("carryoverNet") or 0)
+        value = float(payload.get("cleanRevenueWithCarryover", period_value + carryover_net))
+        if not payload.get("ok") or not all(math.isfinite(item) for item in (period_value, value, contractor_amount, carryover_credit, carryover_debit, carryover_net)):
             return {"status": "unavailable", "value": None, "reason": "source_invalid_payload"}
         deal_revenue_rows = await enrich_clean_revenue_deal_rows(month, clean_revenue_deal_rows(payload))
         payment_revenue_rows = await enrich_clean_revenue_deal_rows(month, clean_revenue_payment_rows(payload))
         returns_in_period = clean_revenue_returns(payload)
+        carryover_rows = await enrich_carryover_commission_rows(
+            month, clean_revenue_carryover_rows(payload),
+        )
+        commission_correction = round(sum(
+            float(row["commission_correction"] or 0)
+            for row in carryover_rows
+            if row.get("commission_correction") is not None
+        ), 2)
         try:
             returns_amount = float(payload.get("returnsAmount") or 0)
         except (TypeError, ValueError):
@@ -893,7 +1039,13 @@ async def load_clean_revenue(month: str):
         result = {
             "status": "online",
             "value": round(value, 2),
-            "deal_basis_value": round(value, 2),
+            "deal_basis_value": round(period_value, 2),
+            "clean_revenue_period": round(period_value, 2),
+            "carryover_credit": round(max(0.0, carryover_credit), 2),
+            "carryover_debit": round(max(0.0, carryover_debit), 2),
+            "carryover_net": round(carryover_net, 2),
+            "carryover_rows": carryover_rows,
+            "commission_correction": commission_correction,
             "contractor_amount": round(contractor_amount, 2),
             "contractor_bank_paid": None,
             "contractor_bank_transactions": [],

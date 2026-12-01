@@ -279,6 +279,21 @@ function returnsInPeriodMetric(){
   const note=rows.length?`${fmt(rows.length)} возвратов · открыть список`:"Возвраты периода";
   return salesSummaryMetric("Возвраты в периоде",amount,"money",0,note,false,"returns");
 }
+function carryoverMetric(){
+  const finance=state?.clean_revenue||{},net=financeValue("carryover_net");
+  if(net===null)return "";
+  const credit=Math.max(0,Number(finance.carryover_credit||0)),debit=Math.max(0,Number(finance.carryover_debit||0));
+  const rows=Array.isArray(finance.carryover_rows)?finance.carryover_rows:[];
+  const note=`Кредит ${money(credit)} · дебет ${money(debit)} · ${fmt(rows.length)} событий`;
+  return salesSummaryMetric("Переходящий остаток",net,"money",0,note,false,"carryover");
+}
+function commissionCorrectionMetric(){
+  const finance=state?.clean_revenue||{},rows=Array.isArray(finance.carryover_rows)?finance.carryover_rows:[];
+  if(!rows.length)return "";
+  const amount=financeValue("commission_correction");
+  const calculated=rows.filter(row=>row.commission_correction!==null&&row.commission_correction!==undefined&&Number.isFinite(Number(row.commission_correction))).length;
+  return salesSummaryMetric("Корректировка комиссии",amount,"money",0,`${fmt(calculated)} из ${fmt(rows.length)} строк по ставке месяца первоначальной оплаты`,false,"commission_correction");
+}
 function preplanSummaryMetric(preplan={}){
   const amount=Number(preplan.amount||0),count=Number(preplan.count||0);
   const stages=(preplan.stage_names||[]).join(", ")||"стадии 10–12";
@@ -1003,6 +1018,26 @@ function rnpCleanRevenueWeekTable(cfg){
 }
 function openFinanceDrill(kind,group="",week="",period=""){
   const finance=state?.clean_revenue||{};
+  if(kind==="carryover"||kind==="commission_correction"){
+    const rows=(finance.carryover_rows||[]).map(row=>({
+      title:`Сделка №${row.deal_id||"—"}`,
+      group:row.manager_name||row.manager_id||"Менеджер не определён",
+      source:row.contractor||"Фактический подрядчик",
+      date:row.date,
+      amount:kind==="commission_correction"&&row.commission_correction!==null&&row.commission_correction!==undefined
+        ?Number(row.commission_correction)
+        :Number(row.delta||0),
+      stage:`Резерв ${money(row.plan_reserve||0)} → факт ${money(row.actual_amount||0)} · ставка ${row.commission_rate==null?"не зафиксирована":`${Number(row.commission_rate)}%`} · комиссия ${row.commission_correction==null?"—":money(row.commission_correction)}`,
+      url:row.url||""
+    }));
+    drillMeta={scope:"finance",metric:kind};drillRows=rows;drillOffset=rows.length;drillTotal=rows.length;
+    $("#drillSearch").value="";
+    $("#drillTitle").textContent=kind==="commission_correction"?"Корректировки комиссии":"Переходящий остаток";
+    $("#drillSubtitle").textContent=kind==="commission_correction"
+      ?"Переходящая разница × ставка менеджера из сохранённого расчёта месяца первоначальной оплаты. Строки без зафиксированной шкалы остаются в списке без суммы и требуют проверки."
+      :"Разница между ранее учтённым плановым резервом и фактическим подрядчиком. Прошлый месяц не переписывается.";
+    $("#drillDialog").showModal();renderDrillRows();return;
+  }
   if(kind==="returns"){
     const rows=(finance.returns_in_period||[]).map(row=>({title:row.counterparty||"Возврат",group:"Возврат в периоде",source:"Платёжный календарь",date:row.date,amount:-Math.abs(Number(row.amount||0)),stage:"Возврат клиенту"}));
     drillMeta={scope:"finance",metric:kind};drillRows=rows;drillOffset=rows.length;drillTotal=rows.length;
@@ -1277,7 +1312,7 @@ function renderSales(){
   if(salesWorkspaceTab==="daily"){renderDailySales();return}
   const x=state.sales.overall.total.metrics,financial=financialSalesMetrics(x);
   const cleanRevenuePlan=getPlan("sales","sales_amount"),salesPlan=getPlan("sales","sales"),averageCheckPlan=getPlan("sales","average_check");
-  const cleanRevenue=financeValue("value"),contractors=financeValue("contractor_amount"),bankContractors=financeValue("contractor_bank_paid");
+  const cleanRevenue=financeValue("value"),cleanRevenuePeriod=financeValue("clean_revenue_period"),contractors=financeValue("contractor_amount"),bankContractors=financeValue("contractor_bank_paid");
   const preplan=state.sales.preplan||{};
   const legacy=usesDealAmountRevenue();
   const sf=state.sales.sale_filter||{};
@@ -1290,13 +1325,13 @@ function renderSales(){
     ${salesTodayCard()}
 
     <div class="rnp-overall-strip">
-      ${legacy?salesSummaryMetric("Сумма продаж",financial.incoming,"money",cleanRevenuePlan,incomingRevenueCaption(),true):`${salesSummaryMetric("Общая сумма поступлений",financial.incoming,"money",0,incomingRevenueCaption(),false,"incoming")}${salesSummaryMetric("Чистая выручка",cleanRevenue,"money",cleanRevenuePlan,cleanRevenueCaption(),true,"clean")}${returnsInPeriodMetric()}${salesSummaryMetric("Подрядчики",contractors,"money",0,contractorCaption(),false,"contractor")}${salesSummaryMetric("Подрядчики по банку",bankContractors,"money",0,"Фактические выплаты по банку",false,"contractor_bank")}`}
+      ${legacy?salesSummaryMetric("Сумма продаж",financial.incoming,"money",cleanRevenuePlan,incomingRevenueCaption(),true):`${salesSummaryMetric("Общая сумма поступлений",financial.incoming,"money",0,incomingRevenueCaption(),false,"incoming")}${salesSummaryMetric("Чистая выручка с хвостом",cleanRevenue,"money",cleanRevenuePlan,cleanRevenueCaption(),true,"clean")}${salesSummaryMetric("Чистая выручка периода",cleanRevenuePeriod,"money",0,"Без переходящих корректировок",false,"clean")}${carryoverMetric()}${commissionCorrectionMetric()}${returnsInPeriodMetric()}${salesSummaryMetric("Подрядчики",contractors,"money",0,contractorCaption(),false,"contractor")}${salesSummaryMetric("Подрядчики по банку",bankContractors,"money",0,"Фактические выплаты по банку",false,"contractor_bank")}`}
       ${preplanSummaryMetric(preplan)}
       ${salesSummaryMetric("Продажи месяца",x.sales,"num",salesPlan)}
       ${salesSummaryMetric("Средний чек",financial.averageCheck,"money",averageCheckPlan)}
     </div>
 
-    <div class="sales-semantics-note"><strong>Финансовая логика:</strong> ${legacy?"июль и август 2026 считаются по сумме успешных сделок Bitrix (OPPORTUNITY): контура «Чистой выручки» тогда ещё не было.":"чистая выручка = подтверждённые поступления минус подрядчики и возвраты периода. Выплаты подрядчикам по банку показаны отдельно."}</div>
+    <div class="sales-semantics-note"><strong>Финансовая логика:</strong> ${legacy?"июль и август 2026 считаются по сумме успешных сделок Bitrix (OPPORTUNITY): контура «Чистой выручки» тогда ещё не было.":"чистая выручка периода = подтверждённые поступления минус плановый резерв подрядчика и возвраты. Переходящая разница появляется только после фиксации фактического подрядчика и не переписывает прошлый месяц."}</div>
     ${salesOverdueSchedule()}
     ${reactivationBlock()}
     <div class="rnp-three-blocks">${RNP_GROUPS.map(rnpBlock).join("")}</div>

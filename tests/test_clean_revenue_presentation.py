@@ -50,6 +50,69 @@ class CleanRevenuePresentationTests(unittest.TestCase):
         self.assertEqual(result["returns_amount"], 3000)
         self.assertEqual(result["returns_in_period"], [{"date": "2026-11-23", "counterparty": "Игинтол", "amount": 3000.0}])
 
+    def test_actual_contractor_delta_is_added_only_in_the_fact_month(self):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {
+            "ok": True,
+            "cleanRevenue": 400,
+            "cleanRevenuePeriod": 400,
+            "cleanRevenueWithCarryover": 1100,
+            "carryoverCredit": 700,
+            "carryoverDebit": 0,
+            "carryoverNet": 700,
+            "carryoverRows": [{
+                "factId": "f-1", "dealId": "42", "date": "2026-12-10",
+                "originPaymentDate": "2026-11-18", "managerId": "7", "managerName": "Анна",
+                "contractor": "ВИАЛМИ", "planReserve": 1200, "actualAmount": 500,
+                "eventKind": "initial", "delta": 700,
+            }],
+            "contractorAmount": 1200,
+        }
+        session = MagicMock(); session.get = AsyncMock(return_value=response)
+        context = MagicMock(); context.__aenter__ = AsyncMock(return_value=session); context.__aexit__ = AsyncMock(return_value=None)
+        enriched = [{
+            "fact_id": "f-1", "deal_id": "42", "date": "2026-12-10", "delta": 700,
+            "commission_correction": 42, "commission_rate": 6,
+        }]
+        with (
+            patch.object(main, "settings", replace(main.settings, clean_revenue_url="https://example.test/finance", clean_revenue_token="test")),
+            patch.object(main.httpx, "AsyncClient", return_value=context),
+            patch.object(main, "clean_revenue_cache", {}),
+            patch.object(main, "enrich_clean_revenue_deal_rows", new=AsyncMock(return_value=[])),
+            patch.object(main, "enrich_carryover_commission_rows", new=AsyncMock(return_value=enriched)),
+        ):
+            result = asyncio.run(main.load_clean_revenue("2026-12"))
+
+        self.assertEqual(result["clean_revenue_period"], 400)
+        self.assertEqual(result["carryover_credit"], 700)
+        self.assertEqual(result["value"], 1100)
+        self.assertEqual(result["commission_correction"], 42)
+
+    def test_commission_rate_is_snapshotted_when_a_fact_first_appears(self):
+        rows = [{
+            "fact_id": "fact-1", "deal_id": "42", "date": "2026-12-10", "delta": 700,
+            "manager_id": "7", "manager_name": "Анна", "origin_payment_date": "2026-11-18",
+        }]
+        config = {"plan": 1000, "rates_enabled": True, "expert_rate": 2, "base": 0}
+        ledger = [{"amount": 1000, "category": "warm", "approved": True}]
+        storage = MagicMock()
+        storage.get_setting.side_effect = lambda key, default=None: (
+            config if key == main.payroll_settings_key("7", "2026-11") else
+            ledger if key == main.payroll_ledger_key("7", "2026-11") else default
+        )
+        with (
+            patch.object(main.client, "meta", new=AsyncMock(return_value={"sources": {"1": "Входящий"}, "users": {"7": "Анна"}})),
+            patch.object(main.client, "deal_list", new=AsyncMock(return_value=[{"ID": "42", "ASSIGNED_BY_ID": "7", "SOURCE_ID": "1"}])),
+            patch.object(main, "storage", storage),
+        ):
+            enriched = asyncio.run(main.enrich_carryover_commission_rows("2026-12", rows))
+
+        self.assertEqual(enriched[0]["commission_rate"], 4.0)
+        self.assertEqual(enriched[0]["commission_correction"], 28.0)
+        storage.set_setting.assert_called_once_with(main.commission_correction_snapshot_key("fact-1"), {
+            "rate": 4.0, "category": "warm", "manager_id": "7", "manager_name": "Анна", "origin_month": "2026-11",
+        })
+
     def test_outdated_saved_finance_snapshot_is_not_hydrated_after_formula_change(self):
         async def exercise():
             task = main.schedule_clean_revenue_refresh("2026-11")
