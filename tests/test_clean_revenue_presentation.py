@@ -50,6 +50,27 @@ class CleanRevenuePresentationTests(unittest.TestCase):
         self.assertEqual(result["returns_amount"], 3000)
         self.assertEqual(result["returns_in_period"], [{"date": "2026-11-23", "counterparty": "Игинтол", "amount": 3000.0}])
 
+    def test_outdated_saved_finance_snapshot_is_not_hydrated_after_formula_change(self):
+        async def exercise():
+            task = main.schedule_clean_revenue_refresh("2026-11")
+            self.assertIsNotNone(task)
+            await task
+
+        stale = {"status": "online", "value": 106929.0, "calculation_version": "old-formula"}
+        current = {"status": "online", "value": 101999.0, "calculation_version": main.CLEAN_REVENUE_CALCULATION_VERSION}
+        with (
+            patch.object(main, "clean_revenue_cache", {}),
+            patch.object(main, "clean_revenue_cache_time", {}),
+            patch.object(main, "clean_revenue_tasks", {}),
+            patch.object(main, "clean_revenue_failures", {}),
+            patch.object(main.storage, "get_setting", return_value=stale),
+            patch.object(main.storage, "set_setting"),
+            patch.object(main, "load_clean_revenue", new=AsyncMock(return_value=current)),
+            patch.object(main, "broadcast", new=AsyncMock()),
+        ):
+            asyncio.run(exercise())
+            self.assertEqual(main.clean_revenue_cache["2026-11"]["value"], 101999.0)
+
     def test_missing_bank_data_is_not_displayed_as_zero(self):
         response = MagicMock(status_code=200)
         response.json.return_value = {"ok": True, "cleanRevenue": 100, "contractorAmount": 10}

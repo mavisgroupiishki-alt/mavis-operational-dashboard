@@ -85,6 +85,7 @@ clean_revenue_cache = {}
 clean_revenue_cache_time = {}
 clean_revenue_tasks = {}
 clean_revenue_failures = {}
+CLEAN_REVENUE_CALCULATION_VERSION = "returns-period-v2"
 telegram_bi_capture_lock = asyncio.Lock()
 telegram_report_scheduler_task = None
 logger = logging.getLogger(__name__)
@@ -900,6 +901,7 @@ async def load_clean_revenue(month: str):
             "incoming_amount": round(value + contractor_amount, 2),
             "returns_amount": round(returns_amount, 2),
             "returns_in_period": returns_in_period,
+            "calculation_version": str(payload.get("calculationVersion") or ""),
             "date_from": str(payload.get("dateFrom") or date_from),
             "date_to": str(payload.get("dateTo") or date_to),
             "generated_at": str(payload.get("generatedAt") or ""),
@@ -1068,7 +1070,11 @@ def schedule_clean_revenue_refresh(month: str):
             # the financial source recalculates in the background.
             if month not in clean_revenue_cache:
                 saved = await asyncio.to_thread(storage.get_setting, _clean_revenue_storage_key(month), {})
-                if isinstance(saved, dict) and saved.get("status") == "online":
+                if (
+                    isinstance(saved, dict)
+                    and saved.get("status") == "online"
+                    and saved.get("calculation_version") == CLEAN_REVENUE_CALCULATION_VERSION
+                ):
                     clean_revenue_cache[month] = {
                         **{key: value for key, value in saved.items() if key != "saved_at"},
                         "cached_snapshot": True,
