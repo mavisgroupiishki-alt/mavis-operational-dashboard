@@ -135,7 +135,12 @@ function availableTeamUsers(){
   return (state?.available_users||[]).map(name=>({name,active:true}));
 }
 function teamUserOptions(){return availableTeamUsers().map(user=>`<option value="${attr(user.name)}">${esc(user.name)}${user.active===false?" · уволен":""}</option>`).join('')}
-function managers(){const s=new Set(selectedManagers());return (state?.sales?.managers||[]).filter(x=>s.has(x.name))}
+function managers(){
+  const selected=new Set(selectedManagers());
+  // Any colleague who closed a deal in Sales belongs in this month's sales
+  // breakdown; the roster is still used to add colleagues without a sale yet.
+  return (state?.sales?.managers||[]).filter(row=>selected.has(row.name)||Number(row?.total?.metrics?.sales||0)>0);
+}
 function emptyExpert(name){return {name,new_count:0,active_count:0,active_companies_count:0,returns_count:0,closed_count:0,closed_amount:0,avg_production_days:0,within_norm_pct:0,products:[]}}
 function experts(){
   const byName=new Map((state?.production?.experts||[]).map(expert=>[expert.name,expert]));
@@ -541,7 +546,7 @@ function renderOverview(){
   </div>
   <div class="department-split">
     <div class="department-section sales-section">
-      <div class="section-accent-head"><div><div class="eyebrow">ПРОДАЖИ</div><h3>Менеджеры и выполнение</h3></div><div class="toolbar-actions"><button class="btn ghost" data-manage-team="manager">Состав</button><button class="btn soft-action" data-open-team="manager">+ Менеджер</button></div></div>
+      <div class="section-accent-head"><div><div class="eyebrow">ПРОДАЖИ</div><h3>Сотрудники с продажами</h3></div><div class="toolbar-actions"><button class="btn ghost" data-manage-team="manager">Состав</button><button class="btn soft-action" data-open-team="manager">+ Сотрудник</button></div></div>
       ${salesManagerTable(true)}
     </div>
     <div class="department-section production-section">
@@ -1323,7 +1328,7 @@ function renderSales(){
   $("#sales").innerHTML=`
     <div class="toolbar dept-toolbar rnp-toolbar">
       <div><div class="eyebrow">ОТДЕЛ ПРОДАЖ</div><div class="muted">Три блока продаж → план/факт → недели → дни → источники</div></div>
-      <div class="toolbar-actions"><button class="btn ghost" data-manage-team="manager">Состав</button><button class="btn soft-action" data-open-team="manager">+ Менеджер</button><button class="btn ghost" id="openPlanSales">Все планы</button></div>
+      <div class="toolbar-actions"><button class="btn ghost" data-manage-team="manager">Состав</button><button class="btn soft-action" data-open-team="manager">+ Сотрудник</button><button class="btn ghost" id="openPlanSales">Все планы</button></div>
     </div>${salesWorkspaceTabs()}
     ${salesTodayCard()}
 
@@ -1566,7 +1571,7 @@ function contextOptions(scope,type){
 
 function teamSettings(){
   const block=(role,title,names)=>`<div class="team-block"><div class="subhead">${esc(title)}</div><div class="team-tags">${names.map(n=>`<span class="team-tag">${esc(n)} <button data-team-remove="1" data-role="${role}" data-name="${attr(n)}">×</button></span>`).join('')}</div><div class="team-add"><select data-team-select="${role}">${teamUserOptions()}</select><button class="btn ghost" data-team-add="${role}">Добавить</button></div></div>`;
-  return block('manager','Менеджеры',selectedManagers())+block('expert','Эксперты',selectedExperts())+`<div class="admin-inline"><input id="teamAdminKey" type="password" placeholder="ADMIN_KEY"></div>`;
+  return block('manager','Сотрудники отдела продаж',selectedManagers())+block('expert','Эксперты',selectedExperts())+`<div class="admin-inline"><input id="teamAdminKey" type="password" placeholder="ADMIN_KEY"></div>`;
 }
 function dormantSettings(){const all=state.dormant_config?.available_stages||[],sel=new Set(state.dormant_config?.selected_stages||[]);return `<div class="dormant-stage-list">${all.map(s=>`<label><input type="checkbox" data-dormant-stage="1" value="${attr(s)}" ${sel.has(s)?'checked':''}> ${esc(s)}</label>`).join('')}</div><div class="admin-inline"><input id="dormantAdminKey" type="password" placeholder="ADMIN_KEY"><button class="btn ghost" id="saveDormant">Сохранить критерий</button></div>`}
 

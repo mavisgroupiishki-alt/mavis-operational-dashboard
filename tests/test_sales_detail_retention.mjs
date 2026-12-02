@@ -10,6 +10,7 @@ const freshnessMatch = source.match(/function salesDetailsNeedRefresh\(sales,sna
 const totalConversionMatch = source.match(/function rnpTotalDealToSaleRate\(c,p,t\)\{[\s\S]*?\n\}/);
 const cleanRevenueMatch = source.match(/function rnpCleanRevenue\(filter=\{\}\)\{[\s\S]*?\n\}/);
 const managerTableMatch = source.match(/function salesOperationalManagerTable\(\)\{[\s\S]*?\n\}/);
+const managersMatch = source.match(/function managers\(\)\{[\s\S]*?\n\}/);
 const financeDrillMatch = source.match(/function openFinanceDrill\(kind,group="",week="",period=""\)\{[\s\S]*?\n\}/);
 const temporaryAllocationMatch = source.match(/function rnpTemporaryAllocation\(group\)\{[\s\S]*?\n\}/);
 
@@ -118,6 +119,21 @@ test("manager table renders when there are sales outside the selected team", () 
   vm.createContext(context);
   vm.runInContext(`${managerTableMatch[0]};globalThis.salesOperationalManagerTable=salesOperationalManagerTable;`, context);
   assert.doesNotThrow(() => context.salesOperationalManagerTable());
+});
+
+test("sales breakdown includes an expert who closed a sales deal", () => {
+  assert.ok(managersMatch, "managers must exist");
+  const context = {
+    selectedManagers: () => ["Ирина"],
+    state: {sales: {managers: [
+      {name: "Ирина", total: {metrics: {sales: 0}}},
+      {name: "Екатерина", total: {metrics: {sales: 2}}},
+      {name: "Без продаж", total: {metrics: {sales: 0}}},
+    ]}},
+  };
+  vm.createContext(context);
+  vm.runInContext(`${managersMatch[0]};globalThis.managers=managers;`, context);
+  assert.deepEqual(Array.from(context.managers(), row => row.name), ["Ирина", "Екатерина"]);
 });
 
 test("a compact background snapshot retains the loaded sales detail for its period", () => {
