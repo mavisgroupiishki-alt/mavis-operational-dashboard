@@ -7,6 +7,7 @@ let drillOffset=0;
 let drillMeta=null;
 let drillTotal=0;
 let commentTarget=null;
+let drillAction="";
 let teamTargetRole="expert";
 let npsTarget=null;
 let crmAuditData=null;
@@ -284,13 +285,52 @@ function returnsInPeriodMetric(){
   const note=rows.length?`${fmt(rows.length)} возвратов · открыть список`:"Возвраты периода";
   return salesSummaryMetric("Возвраты в периоде",amount,"money",0,note,false,"returns");
 }
+function setDrillAction(label="",action=""){
+  drillAction=action;
+  const button=$("#drillAction");
+  if(!button)return;
+  button.hidden=!action;
+  button.textContent=label;
+}
+function todayIso(){return new Date().toISOString().slice(0,10)}
+function updateActualContractorFields(){
+  const own=$("#actualContractor")?.value==="Своими силами";
+  const other=$("#actualContractor")?.value==="Другой";
+  $("#actualOtherContractorWrap").hidden=!other;
+  const amount=$("#actualContractorAmount");
+  if(own){amount.value="0";amount.readOnly=true}else amount.readOnly=false;
+}
+function openActualContractorDialog(){
+  $("#drillDialog")?.close();
+  $("#actualSalesDealId").value="";$("#actualProductionDealId").value="";
+  $("#actualContractor").value="ВИАЛМИ";$("#actualOtherContractor").value="";
+  $("#actualContractorAmount").value="";$("#actualContractorDate").value=todayIso();$("#actualContractorReason").value="";
+  updateActualContractorFields();$("#actualContractorDialog").showModal();
+}
+async function saveActualContractor(){
+  const button=$("#saveActualContractor"),payload={
+    salesDealId:$("#actualSalesDealId").value.trim(),productionDealId:$("#actualProductionDealId").value.trim(),
+    contractor:$("#actualContractor").value,otherContractor:$("#actualOtherContractor").value.trim(),
+    actualAmount:Number($("#actualContractorAmount").value),factDate:$("#actualContractorDate").value,reason:$("#actualContractorReason").value.trim()
+  };
+  if(!payload.salesDealId||!payload.factDate||!Number.isFinite(payload.actualAmount)){alert("Заполните номер сделки, сумму и дату факта.");return}
+  if(payload.contractor!=="Своими силами"&&payload.actualAmount<=0){alert("Для подрядчика укажите сумму больше 0.");return}
+  if(payload.contractor==="Другой"&&!payload.otherContractor){alert("Укажите название подрядчика.");return}
+  button.disabled=true;button.textContent="Сохраняю…";
+  try{
+    const response=await fetch("/api/finance/actual-contractor",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+    const result=await response.json().catch(()=>({detail:"Факт подрядчика не сохранён"}));
+    if(!response.ok||!result.ok)throw new Error(result.detail||result.error||"Факт подрядчика не сохранён");
+    $("#actualContractorDialog").close();state=null;load();
+  }catch(error){alert(error.message||"Факт подрядчика не сохранён")}finally{button.disabled=false;button.textContent="Зафиксировать факт"}
+}
 function carryoverMetric(){
   const finance=state?.clean_revenue||{},net=financeValue("carryover_net"),online=finance.status==="online";
   const credit=Math.max(0,Number(finance.carryover_credit||0)),debit=Math.max(0,Number(finance.carryover_debit||0));
   const rows=Array.isArray(finance.carryover_rows)?finance.carryover_rows:[];
   const note=rows.length
     ?`Кредит ${money(credit)} · дебет ${money(debit)} · ${fmt(rows.length)} событий`
-    :"Фактический подрядчик ещё не зафиксирован";
+    :"Фактический подрядчик ещё не зафиксирован — укажите его по сделке";
   return salesSummaryMetric("Корректировка фактического подрядчика",net===null&&online?0:net,"money",0,note,false,"carryover");
 }
 function contractorCashCarryoverMetric(){
@@ -544,7 +584,7 @@ function renderOverview(){
       <div class="department-mini-row">
         <div class="mini-metric"><span>Общая сумма поступлений</span><strong>${money(financial.incoming)}</strong><small>${esc(incomingRevenueCaption())}</small></div>
         <div class="mini-metric"><span>Чистая выручка</span><strong>${financeAmount("value")}</strong></div>
-        <div class="mini-metric"><span>Подрядчики по банку</span><strong>${financeAmount("contractor_bank_paid")}</strong></div>
+        <div class="mini-metric"><span>Фактические выплаты подрядчикам</span><strong>${financeAmount("contractor_bank_paid")}</strong></div>
         <div class="mini-metric clickable" ${drillAttrs('sales','sold_products',{period_type:'total'})}><span>Продано продуктов</span><strong>${fmt(s.sold_products)}</strong></div>
       </div>
     </div>
@@ -1036,6 +1076,7 @@ function rnpCleanRevenueWeekTable(cfg){
   return `<div class="sales-semantics-note"><strong>Чистая выручка по неделям:</strong> дата банка — для поступления, дата строки графика — для ручного подтверждения, дата полной оплаты сделки — для удержания подрядчика.</div><div class="scroll-x"><table class="rnp-clean-week-table"><thead><tr><th>Неделя</th><th class="num">Чистая выручка</th><th class="num">Поступления по графику</th><th class="num">Подрядчики</th><th class="num">Сделок</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 function openFinanceDrill(kind,group="",week="",period=""){
+  setDrillAction();
   const finance=state?.clean_revenue||{};
   if(kind==="contractor_cash_carryover"){
     drillMeta={scope:"finance",metric:kind};drillRows=[];drillOffset=0;drillTotal=0;
@@ -1076,7 +1117,7 @@ function openFinanceDrill(kind,group="",week="",period=""){
   if(kind==="contractor_bank"){
     const rows=(finance.contractor_bank_transactions||[]).map(row=>({title:row.counterparty||"Подрядчик",group:row.counterparty||"Подрядчик",source:"Банковские выплаты",date:row.date,amount:row.amount,stage:row.details||"Оплата подрядчику"}));
     drillMeta={scope:"finance",metric:kind};drillRows=rows;drillOffset=rows.length;drillTotal=rows.length;
-    $("#drillSearch").value="";$("#drillTitle").textContent="Выплаты подрядчикам по банку";$("#drillSubtitle").textContent="Банковские списания за выбранный месяц";$("#drillDialog").showModal();renderDrillRows();return;
+    $("#drillSearch").value="";$("#drillTitle").textContent="Фактические выплаты подрядчикам";$("#drillSubtitle").textContent="Банковские списания за выбранный месяц. Чтобы выплата изменила чистую выручку, зафиксируйте её за конкретной сделкой.";setDrillAction("Зафиксировать по сделке","actual-contractor");$("#drillDialog").showModal();renderDrillRows();return;
   }
   const source=week!==""&&Array.isArray(finance.payment_revenue_rows)
     ?finance.payment_revenue_rows
@@ -1367,7 +1408,7 @@ function renderSales(){
     ${salesTodayCard()}
 
     <div class="rnp-overall-strip">
-      ${legacy?salesSummaryMetric("Сумма продаж",financial.incoming,"money",cleanRevenuePlan,incomingRevenueCaption(),true):`${salesSummaryMetric("Общая сумма поступлений",financial.incoming,"money",0,incomingRevenueCaption(),false,"incoming")}${salesSummaryMetric("Чистая выручка с хвостом",cleanRevenue,"money",cleanRevenuePlan,cleanRevenueCaption(),true,"clean")}${salesSummaryMetric("Чистая выручка периода",cleanRevenuePeriod,"money",0,"Без переходящих корректировок",false,"clean")}${carryoverMetric()}${commissionCorrectionMetric()}${returnsInPeriodMetric()}${salesSummaryMetric("Подрядчики",contractors,"money",0,contractorCaption(),false,"contractor")}${salesSummaryMetric("Подрядчики по банку",bankContractors,"money",0,"Фактические выплаты по банку",false,"contractor_bank")}`}
+      ${legacy?salesSummaryMetric("Сумма продаж",financial.incoming,"money",cleanRevenuePlan,incomingRevenueCaption(),true):`${salesSummaryMetric("Общая сумма поступлений",financial.incoming,"money",0,incomingRevenueCaption(),false,"incoming")}${salesSummaryMetric("Чистая выручка с хвостом",cleanRevenue,"money",cleanRevenuePlan,cleanRevenueCaption(),true,"clean")}${salesSummaryMetric("Чистая выручка периода",cleanRevenuePeriod,"money",0,"Без переходящих корректировок",false,"clean")}${carryoverMetric()}${commissionCorrectionMetric()}${returnsInPeriodMetric()}${salesSummaryMetric("Подрядчики",contractors,"money",0,contractorCaption(),false,"contractor")}${salesSummaryMetric("Фактические выплаты подрядчикам",bankContractors,"money",0,"Банковские списания · открыть список",false,"contractor_bank")}`}
       ${contractorCashCarryoverMetric()}
       ${preplanSummaryMetric(preplan)}
       ${salesSummaryMetric("Продажи месяца",x.sales,"num",salesPlan)}
@@ -2290,7 +2331,8 @@ function init(){
   document.body.addEventListener('dragleave',e=>{const column=e.target.closest('[data-task-drop]');if(column&&!column.contains(e.relatedTarget))column.classList.remove('is-drop-target')});
   document.body.addEventListener('drop',e=>{const column=e.target.closest('[data-task-drop]');if(!column||!draggedTaskId)return;e.preventDefault();column.classList.remove('is-drop-target');moveTaskToStage(draggedTaskId,column.dataset.taskDrop);draggedTaskId=""});
   document.body.addEventListener('change',e=>{if(e.target.matches('[data-audit-filter]'))renderCrmAuditRows();if(e.target.matches('[data-task-filter]')){taskWorkspaceFilters[e.target.dataset.taskFilter]=e.target.value;renderKeyTasks()}if(e.target.matches('[data-daily-sales-date]')){dailySalesDate=e.target.value;dailySalesData=null;void loadDailySales(true)}if(e.target.id==='teamRole')renderTeamVisibility();if(e.target.id==='keyTaskStatus')updateTaskStageDeadlineState();if(e.target.id==='keyTaskTemplate')applyTaskTemplate(e.target.value)});
-  $("#closeDrill").addEventListener('click',()=>$("#drillDialog").close());$("#drillSearch").addEventListener('input',renderDrillRows);
+  $("#closeDrill").addEventListener('click',()=>$("#drillDialog").close());$("#drillSearch").addEventListener('input',renderDrillRows);$("#drillAction").addEventListener('click',()=>{if(drillAction==="actual-contractor")openActualContractorDialog()});
+  $("#closeActualContractor").addEventListener('click',()=>$("#actualContractorDialog").close());$("#actualContractor").addEventListener('change',updateActualContractorFields);$("#saveActualContractor").addEventListener('click',saveActualContractor);
   $("#closePlan").addEventListener('click',()=>$("#planDialog").close());$("#planMonth").addEventListener('change',loadPlanDialogMonth);$("#planScope").addEventListener('change',()=>{updatePlanContextTypes();updatePlanKey()});$("#planContextType").addEventListener('change',updatePlanKey);$("#planContextKey").addEventListener('change',buildPlanForm);$("#savePlan").addEventListener('click',savePlan);
 
   $("#closeComment").addEventListener('click',()=>$("#commentDialog").close());
@@ -2424,7 +2466,7 @@ window.addEventListener("DOMContentLoaded",()=>{
     const b=document.createElement("span");
     b.id="buildMarker";
     b.className="build-marker";
-    b.textContent="v3.6.55";
+    b.textContent="v3.6.56";
     top.appendChild(b);
   }
 });

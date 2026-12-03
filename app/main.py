@@ -1223,6 +1223,36 @@ async def load_clean_revenue(month: str):
         return {"status": "unavailable", "value": None, "reason": "source_unexpected_error"}
 
 
+async def submit_actual_contractor_fact(payload: dict[str, Any]) -> dict[str, Any]:
+    """Write a deal-linked contractor fact through the private payment ledger."""
+    if not settings.clean_revenue_url or not settings.clean_revenue_token:
+        raise HTTPException(503, "Интеграция «График платежей» не настроена")
+    target = urlparse(settings.clean_revenue_url)
+    if target.scheme != "https" or not target.netloc:
+        raise HTTPException(503, "Некорректный адрес интеграции «График платежей»")
+    endpoint = target._replace(
+        path="/api/operations/actual-contractor", params="", query="", fragment="",
+    ).geturl()
+    try:
+        async with httpx.AsyncClient(timeout=25.0, follow_redirects=False) as session:
+            response = await session.post(
+                endpoint,
+                json=payload,
+                headers={"Authorization": f"Bearer {settings.clean_revenue_token}", "Accept": "application/json"},
+            )
+        result = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(503, "Не удалось связаться с «Графиком платежей»") from exc
+    if response.status_code >= 400 or not isinstance(result, dict) or not result.get("ok"):
+        message = result.get("error") if isinstance(result, dict) else "Факт подрядчика не сохранён"
+        raise HTTPException(response.status_code if response.status_code >= 400 else 502, str(message))
+    # The next snapshot must read the newly persisted immutable event instead
+    # of keeping the old monthly financial cache for another minute.
+    clean_revenue_cache.clear()
+    clean_revenue_cache_time.clear()
+    return result
+
+
 async def load_clean_revenue_through(month: str, report_date: datetime) -> dict:
     """Read clean revenue accumulated from the first of month through report_date."""
     date_from, month_end = clean_revenue_period(month)
@@ -4051,6 +4081,16 @@ class TeamBody(BaseModel):
     name: str
     admin_key: str = ""
 
+
+class ActualContractorFactBody(BaseModel):
+    salesDealId: str
+    productionDealId: str = ""
+    contractor: str
+    otherContractor: str = ""
+    actualAmount: float
+    factDate: str = ""
+    reason: str = ""
+
 class TeamVisibilityBody(BaseModel):
     month: str
     role: str
@@ -4235,6 +4275,22 @@ def _task_change_events(before: dict, after: dict, profiles: list[dict], project
 
 @app.get('/api/team')
 async def get_team(): return storage.team()
+
+
+@app.post("/api/finance/actual-contractor")
+async def save_actual_contractor_fact(body: ActualContractorFactBody):
+    payload = body.model_dump()
+    payload["salesDealId"] = payload["salesDealId"].strip()
+    payload["productionDealId"] = payload["productionDealId"].strip()
+    payload["contractor"] = payload["contractor"].strip()
+    payload["otherContractor"] = payload["otherContractor"].strip()
+    payload["factDate"] = payload["factDate"].strip()
+    payload["reason"] = payload["reason"].strip()
+    if not payload["salesDealId"].isdigit():
+        raise HTTPException(400, "Укажите номер сделки отдела продаж")
+    if payload["productionDealId"] and not payload["productionDealId"].isdigit():
+        raise HTTPException(400, "Номер сделки производства должен состоять из цифр")
+    return await submit_actual_contractor_fact(payload)
 
 @app.post('/api/team')
 async def add_team(body: TeamBody):

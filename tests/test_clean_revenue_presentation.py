@@ -7,6 +7,29 @@ from app import main
 
 
 class CleanRevenuePresentationTests(unittest.TestCase):
+    def test_dashboard_forwards_manual_contractor_fact_to_payment_ledger(self):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"ok": True, "factId": "15", "carryoverDelta": 700}
+        session = MagicMock(); session.post = AsyncMock(return_value=response)
+        context = MagicMock(); context.__aenter__ = AsyncMock(return_value=session); context.__aexit__ = AsyncMock(return_value=None)
+        payload = {
+            "salesDealId": "42", "productionDealId": "77", "contractor": "ВИАЛМИ",
+            "actualAmount": 500, "factDate": "2026-12-03", "reason": "Выплата по банку",
+        }
+        with (
+            patch.object(main, "settings", replace(main.settings, clean_revenue_url="https://example.test/api/integrations/operations/clean-revenue", clean_revenue_token="test")),
+            patch.object(main.httpx, "AsyncClient", return_value=context),
+            patch.object(main, "clean_revenue_cache", {"2026-12": {"status": "online"}}),
+            patch.object(main, "clean_revenue_cache_time", {"2026-12": 12.0}),
+        ):
+            result = asyncio.run(main.submit_actual_contractor_fact(payload))
+
+        self.assertEqual(result["factId"], "15")
+        self.assertEqual(session.post.await_args.args[0], "https://example.test/api/operations/actual-contractor")
+        self.assertEqual(session.post.await_args.kwargs["json"], payload)
+        self.assertEqual(session.post.await_args.kwargs["headers"]["Authorization"], "Bearer test")
+        self.assertEqual(main.clean_revenue_cache, {})
+
     def test_net_revenue_uses_schedule_and_shows_bank_payments_separately(self):
         response = MagicMock(status_code=200)
         response.json.return_value = {"ok": True, "cleanRevenue": 63930, "contractorAmount": 4400,

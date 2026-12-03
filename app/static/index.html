@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/static/icon.svg">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/styles.css?v=3.6.55">
+<link rel="stylesheet" href="/static/styles.css?v=3.6.56">
 </head>
 <body>
 <a class="skip-link" href="#mainContent">К содержимому</a>
@@ -76,10 +76,12 @@
 <dialog id="drillDialog" class="drawer-dialog">
   <div class="drawer">
     <div class="drawer-head"><div><div class="eyebrow">РАСШИФРОВКА</div><h2 id="drillTitle">Детализация</h2><div id="drillSubtitle" class="muted"></div></div><button class="icon" id="closeDrill">×</button></div>
-    <div class="drawer-tools"><input id="drillSearch" name="mavis_drill_search" autocomplete="off" placeholder="Поиск по компании, продукту, сотруднику"><span id="drillCount" class="badge"></span></div>
+    <div class="drawer-tools"><input id="drillSearch" name="mavis_drill_search" autocomplete="off" placeholder="Поиск по компании, продукту, сотруднику"><span id="drillCount" class="badge"></span><button id="drillAction" class="btn primary" type="button" hidden></button></div>
     <div id="drillBody"></div>
   </div>
 </dialog>
+
+<dialog id="actualContractorDialog"><div class="modal-card small-modal"><div class="modal-head"><div><div class="eyebrow">ФАКТИЧЕСКИЙ ПОДРЯДЧИК</div><h2>Зафиксировать факт по сделке</h2><div class="muted">Запись создаст корректировку только для указанной сделки и попадёт в историю. Банковские списания останутся отдельным источником контроля.</div></div><button class="icon" id="closeActualContractor" aria-label="Закрыть">×</button></div><div class="form-stack"><label>№ сделки отдела продаж *<input id="actualSalesDealId" inputmode="numeric" pattern="[0-9]+" placeholder="Например: 43156"></label><label>№ сделки производства<input id="actualProductionDealId" inputmode="numeric" pattern="[0-9]+" placeholder="Если уже создана"></label><label>Подрядчик *<select id="actualContractor"><option value="ВИАЛМИ">ВИАЛМИ</option><option value="Рашид">Рашид</option><option value="ОСОС">ОСОС</option><option value="Сергей">Сергей</option><option value="Рекрутер">Рекрутер</option><option value="Своими силами">Своими силами</option><option value="Другой">Другой</option></select></label><label id="actualOtherContractorWrap" hidden>Название другого подрядчика *<input id="actualOtherContractor" maxlength="160" placeholder="Укажите название"></label><label>Фактическая сумма, BYN *<input id="actualContractorAmount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Например: 500"></label><label>Дата факта *<input id="actualContractorDate" type="date"></label><label>Причина / комментарий<input id="actualContractorReason" maxlength="1000" placeholder="Например: выплата подрядчику по банку"></label></div><div class="admin-row"><button class="btn primary" id="saveActualContractor">Зафиксировать факт</button></div></div></dialog>
 
 <dialog id="planDialog">
   <div class="modal-card">
@@ -129,7 +131,7 @@
   </div>
 </dialog>
 
-<script src="/static/app.js?v=3.6.55"></script>
+<script src="/static/app.js?v=3.6.56"></script>
 
 </body>
 </html>

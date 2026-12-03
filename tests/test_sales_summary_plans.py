@@ -29,7 +29,7 @@ class SalesSummaryPlansTest(unittest.TestCase):
         self.assertNotIn("if(!rows.length)return", commission)
         self.assertIn('salesSummaryMetric("Подрядчики",contractors,"money",0,contractorCaption(),false,"contractor")', source)
         self.assertIn('financeValue("contractor_amount")', source)
-        self.assertIn('salesSummaryMetric("Подрядчики по банку",bankContractors', source)
+        self.assertIn('salesSummaryMetric("Фактические выплаты подрядчикам",bankContractors', source)
         self.assertIn('salesSummaryMetric("Продажи месяца",x.sales,"num",salesPlan)', source)
 
 
