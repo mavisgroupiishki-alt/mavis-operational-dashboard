@@ -908,6 +908,8 @@ def clean_revenue_contractor_cash_carryover(payload: dict) -> dict:
         })
     return {
         "available": True,
+        "manual_reconciled": bool(source.get("manualReconciled")),
+        "snapshot_label": str(source.get("snapshotLabel") or "")[:200],
         "period_start": period_start,
         "as_of": as_of,
         "opening_amount": round(opening, 2),
