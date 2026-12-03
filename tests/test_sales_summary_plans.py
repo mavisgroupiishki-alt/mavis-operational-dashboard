@@ -13,6 +13,7 @@ class SalesSummaryPlansTest(unittest.TestCase):
         self.assertIn('salesSummaryMetric("Чистая выручка с хвостом",cleanRevenue,"money",cleanRevenuePlan,cleanRevenueCaption(),true,"clean")', source)
         self.assertIn('salesSummaryMetric("Чистая выручка периода",cleanRevenuePeriod,"money",0,"Без переходящих корректировок",false,"clean")', source)
         self.assertIn("function carryoverMetric", source)
+        self.assertIn('salesSummaryMetric("Корректировка фактического подрядчика"', source)
         self.assertIn("function contractorCashCarryoverMetric", source)
         self.assertIn('salesSummaryMetric("Переходящий остаток подрядчиков"', source)
         self.assertIn('false,"contractor_cash_carryover"', source)

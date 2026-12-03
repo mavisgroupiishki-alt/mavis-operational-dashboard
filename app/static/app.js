@@ -291,7 +291,7 @@ function carryoverMetric(){
   const note=rows.length
     ?`Кредит ${money(credit)} · дебет ${money(debit)} · ${fmt(rows.length)} событий`
     :"Фактический подрядчик ещё не зафиксирован";
-  return salesSummaryMetric("Переходящий остаток",net===null&&online?0:net,"money",0,note,false,"carryover");
+  return salesSummaryMetric("Корректировка фактического подрядчика",net===null&&online?0:net,"money",0,note,false,"carryover");
 }
 function contractorCashCarryoverMetric(){
   const cash=state?.clean_revenue?.contractor_cash_carryover;
@@ -2420,7 +2420,7 @@ window.addEventListener("DOMContentLoaded",()=>{
     const b=document.createElement("span");
     b.id="buildMarker";
     b.className="build-marker";
-    b.textContent="v3.6.53";
+    b.textContent="v3.6.54";
     top.appendChild(b);
   }
 });
