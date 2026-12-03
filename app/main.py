@@ -90,7 +90,7 @@ clean_revenue_cache = {}
 clean_revenue_cache_time = {}
 clean_revenue_tasks = {}
 clean_revenue_failures = {}
-CLEAN_REVENUE_CALCULATION_VERSION = "returns-period-v5"
+CLEAN_REVENUE_CALCULATION_VERSION = "returns-period-v6"
 telegram_bi_capture_lock = asyncio.Lock()
 telegram_report_scheduler_task = None
 logger = logging.getLogger(__name__)
@@ -804,6 +804,121 @@ def clean_revenue_returns(payload: dict) -> list[dict]:
     return sorted(rows, key=lambda row: (row["date"], row["counterparty"]))
 
 
+def clean_revenue_contractor_cash_carryover(payload: dict) -> dict:
+    """Normalize the separate cash tail of contractor payments for the UI."""
+    source = payload.get("contractorCashCarryover")
+    if not isinstance(source, dict) or source.get("available") is False:
+        return {"available": False, "rows": [], "payments_in_period": [], "outside_payments": []}
+    try:
+        period_start = str(source.get("periodStart") or "")[:10]
+        as_of = str(source.get("asOf") or "")[:10]
+        datetime.strptime(period_start, "%Y-%m-%d")
+        datetime.strptime(as_of, "%Y-%m-%d")
+        opening = float(source.get("openingAmount") or 0)
+        paid_in_period = float(source.get("paidInPeriod") or 0)
+        closing = float(source.get("closingAmount") or 0)
+    except (TypeError, ValueError):
+        return {"available": False, "rows": [], "payments_in_period": [], "outside_payments": []}
+    if not all(math.isfinite(value) and value >= 0 for value in (opening, paid_in_period, closing)):
+        return {"available": False, "rows": [], "payments_in_period": [], "outside_payments": []}
+    portal = client.portal if str(client.webhook or "").startswith("https://") else ""
+    rows = []
+    for item in source.get("rows") or []:
+        if not isinstance(item, dict):
+            continue
+        planned_date = str(item.get("plannedDate") or "")[:10]
+        try:
+            datetime.strptime(planned_date, "%Y-%m-%d")
+            planned = float(item.get("planned") or 0)
+            paid_before = float(item.get("paidBeforePeriod") or 0)
+            paid_current = float(item.get("paidInPeriod") or 0)
+            remaining = float(item.get("remaining") or 0)
+        except (TypeError, ValueError):
+            continue
+        values = (planned, paid_before, paid_current, remaining)
+        if not all(math.isfinite(value) and value >= 0 for value in values):
+            continue
+        deal_id = str(item.get("dealId") or "").strip()
+        rows.append({
+            "schedule_id": str(item.get("scheduleId") or ""),
+            "deal_id": deal_id,
+            "deal_title": str(item.get("dealTitle") or "Без сделки")[:500],
+            "contractor": str(item.get("contractor") or "Не указан")[:500],
+            "planned_date": planned_date,
+            "planned": round(planned, 2),
+            "paid_before_period": round(paid_before, 2),
+            "paid_in_period": round(paid_current, 2),
+            "remaining": round(remaining, 2),
+            "status": str(item.get("status") or "Ожидает выплату")[:100],
+            "url": f"{portal}/crm/deal/details/{deal_id}/" if portal and deal_id.isdigit() else "",
+        })
+    outside_payments = []
+    for item in source.get("outsidePayments") or []:
+        if not isinstance(item, dict):
+            continue
+        booked = str(item.get("date") or "")[:10]
+        planned_date = str(item.get("plannedDate") or "")[:10]
+        try:
+            datetime.strptime(booked, "%Y-%m-%d")
+            if planned_date:
+                datetime.strptime(planned_date, "%Y-%m-%d")
+            amount = float(item.get("amount") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(amount) or amount <= 0:
+            continue
+        deal_id = str(item.get("dealId") or "").strip()
+        outside_payments.append({
+            "date": booked,
+            "planned_date": planned_date,
+            "contractor": str(item.get("contractor") or item.get("counterparty") or "Подрядчик")[:500],
+            "deal_id": deal_id,
+            "deal_title": str(item.get("dealTitle") or "")[:500],
+            "amount": round(amount, 2),
+            "status": str(item.get("status") or "План не найден")[:100],
+            "details": str(item.get("details") or "")[:500],
+            "url": f"{portal}/crm/deal/details/{deal_id}/" if portal and deal_id.isdigit() else "",
+        })
+    payments_in_period = []
+    for item in source.get("paymentsInPeriod") or []:
+        if not isinstance(item, dict):
+            continue
+        booked = str(item.get("date") or "")[:10]
+        planned_date = str(item.get("plannedDate") or "")[:10]
+        try:
+            datetime.strptime(booked, "%Y-%m-%d")
+            if planned_date:
+                datetime.strptime(planned_date, "%Y-%m-%d")
+            amount = float(item.get("amount") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(amount) or amount <= 0:
+            continue
+        deal_id = str(item.get("dealId") or "").strip()
+        payments_in_period.append({
+            "tx_id": str(item.get("txId") or ""),
+            "date": booked,
+            "planned_date": planned_date,
+            "contractor": str(item.get("contractor") or "Подрядчик")[:500],
+            "deal_id": deal_id,
+            "deal_title": str(item.get("dealTitle") or "")[:500],
+            "amount": round(amount, 2),
+            "status": str(item.get("status") or "План не найден")[:100],
+            "url": f"{portal}/crm/deal/details/{deal_id}/" if portal and deal_id.isdigit() else "",
+        })
+    return {
+        "available": True,
+        "period_start": period_start,
+        "as_of": as_of,
+        "opening_amount": round(opening, 2),
+        "paid_in_period": round(paid_in_period, 2),
+        "closing_amount": round(closing, 2),
+        "rows": sorted(rows, key=lambda row: (row["planned_date"], row["contractor"], row["schedule_id"])),
+        "payments_in_period": sorted(payments_in_period, key=lambda row: (row["date"], row["contractor"], row["tx_id"], row["planned_date"])),
+        "outside_payments": sorted(outside_payments, key=lambda row: (row["date"], row["contractor"])),
+    }
+
+
 def clean_revenue_carryover_rows(payload: dict) -> list[dict]:
     """Normalize immutable actual-contractor deltas for dashboard drill-down.
 
@@ -1022,6 +1137,7 @@ async def load_clean_revenue(month: str):
         deal_revenue_rows = await enrich_clean_revenue_deal_rows(month, clean_revenue_deal_rows(payload))
         payment_revenue_rows = await enrich_clean_revenue_deal_rows(month, clean_revenue_payment_rows(payload))
         returns_in_period = clean_revenue_returns(payload)
+        contractor_cash_carryover = clean_revenue_contractor_cash_carryover(payload)
         carryover_rows = await enrich_carryover_commission_rows(
             month, clean_revenue_carryover_rows(payload),
         )
@@ -1053,6 +1169,7 @@ async def load_clean_revenue(month: str):
             "incoming_amount": round(value + contractor_amount, 2),
             "returns_amount": round(returns_amount, 2),
             "returns_in_period": returns_in_period,
+            "contractor_cash_carryover": contractor_cash_carryover,
             "calculation_version": str(payload.get("calculationVersion") or ""),
             "date_from": str(payload.get("dateFrom") or date_from),
             "date_to": str(payload.get("dateTo") or date_to),

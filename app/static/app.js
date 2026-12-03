@@ -293,6 +293,15 @@ function carryoverMetric(){
     :"Фактический подрядчик ещё не зафиксирован";
   return salesSummaryMetric("Переходящий остаток",net===null&&online?0:net,"money",0,note,false,"carryover");
 }
+function contractorCashCarryoverMetric(){
+  const cash=state?.clean_revenue?.contractor_cash_carryover;
+  if(!cash?.available)return salesSummaryMetric("Переходящий остаток подрядчиков",null,"money",0,"Источник расчёта обновляется",false);
+  const rows=Array.isArray(cash.rows)?cash.rows:[];
+  const outside=Array.isArray(cash.outside_payments)?cash.outside_payments:[];
+  const asOf=String(cash.as_of||"").split("-").reverse().join(".")||"сегодня";
+  const note=`На ${asOf} · ${fmt(rows.length)} планов${outside.length?` · ${fmt(outside.length)} исключений`:""}`;
+  return salesSummaryMetric("Переходящий остаток подрядчиков",Number(cash.closing_amount||0),"money",0,note,false,"contractor_cash_carryover");
+}
 function commissionCorrectionMetric(){
   const finance=state?.clean_revenue||{},rows=Array.isArray(finance.carryover_rows)?finance.carryover_rows:[];
   const amount=financeValue("commission_correction"),online=finance.status==="online";
@@ -1026,6 +1035,15 @@ function rnpCleanRevenueWeekTable(cfg){
 }
 function openFinanceDrill(kind,group="",week="",period=""){
   const finance=state?.clean_revenue||{};
+  if(kind==="contractor_cash_carryover"){
+    drillMeta={scope:"finance",metric:kind};drillRows=[];drillOffset=0;drillTotal=0;
+    $("#drillSearch").value="";$("#drillTitle").textContent="Хвост выплат подрядчикам";
+    const cash=finance.contractor_cash_carryover||{};
+    $("#drillSubtitle").textContent=cash.available
+      ?"Старые планы закрываются банковскими выплатами по FIFO. Оплаты без старого плана показаны отдельно и не меняют остаток молча."
+      :"Источник расчёта ещё обновляется.";
+    $("#drillDialog").showModal();renderContractorCashCarryoverDrill();return;
+  }
   if(kind==="carryover"||kind==="commission_correction"){
     const rows=(finance.carryover_rows||[]).map(row=>({
       title:`Сделка №${row.deal_id||"—"}`,
@@ -1080,6 +1098,18 @@ function openFinanceDrill(kind,group="",week="",period=""){
   $("#drillSubtitle").textContent=[kind==="clean"?"По сделкам учитываются удержания графика; выплаты банка показаны отдельно":"Строки «Графика платежей», связанные со сделками",group,period==="current"?"Сделки периода":period==="previous"?"Сделки хвоста":"",range?`${Number(week)+1} неделя`:""].filter(Boolean).join(" · ");
   $("#drillDialog").showModal();
   renderDrillRows();
+}
+function cashCarryoverDeal(row){return row.url?`<a href="${attr(row.url)}" target="_blank" rel="noopener">${esc(row.deal_title||"Сделка")}</a>`:esc(row.deal_title||"—")}
+function renderContractorCashCarryoverDrill(){
+  const cash=state?.clean_revenue?.contractor_cash_carryover||{};
+  if(!cash.available){$("#drillCount").textContent="Источник недоступен";$("#drillBody").innerHTML='<div class="empty">Данные появятся после обновления финансового источника.</div>';return}
+  const q=normSearch($("#drillSearch").value),matches=row=>!q||JSON.stringify(row).toLowerCase().includes(q);
+  const rows=(cash.rows||[]).filter(matches),payments=(cash.payments_in_period||[]).filter(matches),outside=(cash.outside_payments||[]).filter(matches);
+  $("#drillCount").textContent=`${fmt(rows.length)} старых планов · ${fmt(payments.length)} выплат в периоде · ${fmt(outside.length)} исключений`;
+  const main=rows.length?`<div class="scroll-x"><table><thead><tr><th>Плановая дата</th><th>Сделка</th><th>Подрядчик</th><th class="num">План</th><th class="num">Оплачено до периода</th><th class="num">Оплачено в периоде</th><th class="num">Остаток</th><th>Статус</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${esc(row.planned_date||"—")}</td><td>${cashCarryoverDeal(row)}</td><td>${esc(row.contractor||"—")}</td><td class="num">${money(row.planned)}</td><td class="num">${money(row.paid_before_period)}</td><td class="num">${money(row.paid_in_period)}</td><td class="num">${money(row.remaining)}</td><td>${esc(row.status||"—")}</td></tr>`).join("")}</tbody><tfoot><tr><th colspan="3">Итого хвост</th><th class="num">${money(cash.opening_amount)}</th><th></th><th class="num">${money(cash.paid_in_period)}</th><th class="num">${money(cash.closing_amount)}</th><th></th></tr></tfoot></table></div>`:'<div class="empty">Старых непогашенных планов нет.</div>';
+  const paid=payments.length?`<section class="finance-carryover-exceptions"><h3>Оплаты в периоде</h3><p class="muted">Каждая выплата показана с планом, к которому она отнесена. Так легко сверить ноябрь с вашим ручным расчётом.</p><div class="scroll-x"><table><thead><tr><th>Дата оплаты</th><th>Подрядчик</th><th class="num">Сумма факт</th><th>Плановая дата</th><th>Сделка</th><th>Пометка</th></tr></thead><tbody>${payments.map(row=>`<tr><td>${esc(row.date||"—")}</td><td>${esc(row.contractor||"—")}</td><td class="num">${money(row.amount)}</td><td>${esc(row.planned_date||"—")}</td><td>${cashCarryoverDeal(row)}</td><td>${esc(row.status||"—")}</td></tr>`).join("")}</tbody></table></div></section>`:'<section class="finance-carryover-exceptions"><h3>Оплаты в периоде</h3><p class="muted">Подтверждённых выплат подрядчикам за выбранный период нет.</p></section>';
+  const exceptions=outside.length?`<section class="finance-carryover-exceptions"><h3>Требуют ручной проверки</h3><p class="muted">Эти выплаты запланированы позже или не найдены в графике: они не уменьшают старый хвост автоматически.</p><div class="scroll-x"><table><thead><tr><th>Дата оплаты</th><th>Подрядчик</th><th class="num">Сумма</th><th>Плановая дата</th><th>Сделка</th><th>Статус</th></tr></thead><tbody>${outside.map(row=>`<tr><td>${esc(row.date||"—")}</td><td>${esc(row.contractor||"—")}</td><td class="num">${money(row.amount)}</td><td>${esc(row.planned_date||"—")}</td><td>${cashCarryoverDeal(row)}</td><td>${esc(row.status||"—")}</td></tr>`).join("")}</tbody></table></div></section>`:"";
+  $("#drillBody").innerHTML=main+paid+exceptions;
 }
 function optionalMoney(value){return value===null?"—":money(value)}
 function rnpRevenueDrill(value,group,period=""){
@@ -1334,6 +1364,7 @@ function renderSales(){
 
     <div class="rnp-overall-strip">
       ${legacy?salesSummaryMetric("Сумма продаж",financial.incoming,"money",cleanRevenuePlan,incomingRevenueCaption(),true):`${salesSummaryMetric("Общая сумма поступлений",financial.incoming,"money",0,incomingRevenueCaption(),false,"incoming")}${salesSummaryMetric("Чистая выручка с хвостом",cleanRevenue,"money",cleanRevenuePlan,cleanRevenueCaption(),true,"clean")}${salesSummaryMetric("Чистая выручка периода",cleanRevenuePeriod,"money",0,"Без переходящих корректировок",false,"clean")}${carryoverMetric()}${commissionCorrectionMetric()}${returnsInPeriodMetric()}${salesSummaryMetric("Подрядчики",contractors,"money",0,contractorCaption(),false,"contractor")}${salesSummaryMetric("Подрядчики по банку",bankContractors,"money",0,"Фактические выплаты по банку",false,"contractor_bank")}`}
+      ${contractorCashCarryoverMetric()}
       ${preplanSummaryMetric(preplan)}
       ${salesSummaryMetric("Продажи месяца",x.sales,"num",salesPlan)}
       ${salesSummaryMetric("Средний чек",financial.averageCheck,"money",averageCheckPlan)}
@@ -1975,6 +2006,7 @@ function drillGroupKeys(r){
   return [first,second];
 }
 function renderDrillRows(){
+  if(drillMeta?.scope==="finance"&&drillMeta?.metric==="contractor_cash_carryover"){renderContractorCashCarryoverDrill();return}
   const q=normSearch($("#drillSearch").value);const rows=q?drillRows.filter(r=>JSON.stringify(r).toLowerCase().includes(q)):drillRows;
   $("#drillCount").textContent=q?`${drillTotal} всего · найдено ${rows.length}`:`${drillTotal} записей · показано ${drillRows.length}`;
   if(!rows.length){$("#drillBody").innerHTML='<div class="empty">Нет записей</div>';return}
@@ -2388,7 +2420,7 @@ window.addEventListener("DOMContentLoaded",()=>{
     const b=document.createElement("span");
     b.id="buildMarker";
     b.className="build-marker";
-    b.textContent="v3.6.52";
+    b.textContent="v3.6.53";
     top.appendChild(b);
   }
 });

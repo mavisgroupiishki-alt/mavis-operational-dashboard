@@ -50,6 +50,32 @@ class CleanRevenuePresentationTests(unittest.TestCase):
         self.assertEqual(result["returns_amount"], 3000)
         self.assertEqual(result["returns_in_period"], [{"date": "2026-11-23", "counterparty": "Игинтол", "amount": 3000.0}])
 
+    def test_contractor_cash_carryover_stays_separate_from_revenue_carryover(self):
+        payload = {"contractorCashCarryover": {
+            "periodStart": "2026-12-01", "asOf": "2026-12-03",
+            "openingAmount": 600, "paidInPeriod": 200, "closingAmount": 400,
+            "rows": [{
+                "scheduleId": "s-1", "dealId": "44", "dealTitle": "План подрядчика",
+                "contractor": "ВиАлМи", "plannedDate": "2026-10-20", "planned": 500,
+                "paidBeforePeriod": 100, "paidInPeriod": 0, "remaining": 400,
+                "status": "Частично погашен",
+            }],
+            "outsidePayments": [{
+                "date": "2026-12-03", "contractor": "ВиАлМи", "amount": 200,
+                "plannedDate": "2026-12-12", "dealId": "45", "dealTitle": "Будущий план",
+                "status": "План позже",
+            }],
+        }}
+        with patch.object(main.client, "webhook", "https://portal.bitrix24.by/rest/1/token/"):
+            result = main.clean_revenue_contractor_cash_carryover(payload)
+
+        self.assertTrue(result["available"])
+        self.assertEqual(result["opening_amount"], 600.0)
+        self.assertEqual(result["closing_amount"], 400.0)
+        self.assertEqual(result["rows"][0]["paid_before_period"], 100.0)
+        self.assertEqual(result["rows"][0]["url"], "https://portal.bitrix24.by/crm/deal/details/44/")
+        self.assertEqual(result["outside_payments"][0]["planned_date"], "2026-12-12")
+
     def test_actual_contractor_delta_is_added_only_in_the_fact_month(self):
         response = MagicMock(status_code=200)
         response.json.return_value = {
