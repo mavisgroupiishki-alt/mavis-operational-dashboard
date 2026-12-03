@@ -1581,6 +1581,7 @@ async def load_production(client, month_key: str, period: str, meta: Dict[str, A
         r for r in active
         if (x := parse_dt(r.get("expected_close"), tz)) and month_start <= x < next_start
     ]
+    preplan = active_expected_month
     active_with_reason_expected_month = [
         r for r in active_with_reason
         if (x := parse_dt(r.get("expected_close"), tz)) and month_start <= x < next_start
@@ -1596,6 +1597,7 @@ async def load_production(client, month_key: str, period: str, meta: Dict[str, A
         "period_closed_count": len(period_closed), "period_closed_amount": round(sum(r["amount"] for r in period_closed), 2),
         "new_to_success_pct": pct(len(period_closed), len(new)),
         "capacity_count": len(capacity), "capacity_amount": round(sum(r["amount"] for r in capacity), 2),
+        "preplan_count": len(preplan), "preplan_amount": round(sum(r["amount"] for r in preplan), 2),
         "returns_count": len(returns), "returns_amount": round(sum(r["amount"] for r in returns), 2),
         "dormant_count": len(dormant), "dormant_amount": round(sum(r["amount"] for r in dormant), 2),
         "returned_to_production": len(returned), "returned_to_production_amount": round(sum(r["amount"] for r in returned), 2),
@@ -1642,6 +1644,7 @@ async def load_production(client, month_key: str, period: str, meta: Dict[str, A
         nr = [r for r in new if r["expert"] == name]
         cr = [r for r in closed if r["expert"] == name]
         ar = [r for r in active if r["expert"] == name]
+        pp = [r for r in preplan if r["expert"] == name]
         rr = [r for r in returns if r["expert"] == name]
         s = aggregate_prod_rows(cr)
         pmap = defaultdict(lambda: {"closed_count":0,"closed_amount":0.0,"days":[],"normed":0,"in_norm":0})
@@ -1658,6 +1661,7 @@ async def load_production(client, month_key: str, period: str, meta: Dict[str, A
         experts.append({
             "name": name, "new_count": len(nr), "active_count": len(ar),
             "active_companies_count": unique_active_company_count(ar), "returns_count": len(rr),
+            "preplan_count": len(pp), "preplan_amount": round(sum(r["amount"] for r in pp), 2),
             **s, "products": prod_breakdown,
         })
     experts.sort(key=lambda x: (-x["closed_amount"], x["name"]))
@@ -1718,7 +1722,7 @@ async def load_production(client, month_key: str, period: str, meta: Dict[str, A
             "as_of": month_start.isoformat(),
             "rule": "Дата начала оказания услуг раньше первого числа; дата завершения отсутствует или не раньше первого числа",
         },
-        "_records": {"new":new,"closed":closed,"period_closed":period_closed,"active":active,"returns":returns,
+        "_records": {"new":new,"closed":closed,"period_closed":period_closed,"active":active,"preplan":preplan,"returns":returns,
                      "capacity":capacity,"dormant":dormant,"returned":returned,"dormant_to_production":dormant_to_production,"dormant_to_return":dormant_to_return,"overdue":overdue,
                      "dormant_entered_since_month_start":dormant_entered_since_month_start,
                      "dormant_expected":dormant_expected,"dormant_overdue":dormant_overdue,
@@ -1816,6 +1820,7 @@ def derive_production_period(
         row for row in active
         if (value := parse_dt(row.get("expected_close"), tz)) and month_start <= value < next_start
     ]
+    preplan = active_expected_month
     active_with_reason_expected_month = [
         row for row in active_with_reason
         if (value := parse_dt(row.get("expected_close"), tz)) and month_start <= value < next_start
@@ -1831,6 +1836,7 @@ def derive_production_period(
         "period_closed_count": len(period_closed), "period_closed_amount": amount(period_closed),
         "new_to_success_pct": pct(len(period_closed), len(new)),
         "capacity_count": len(capacity), "capacity_amount": amount(capacity),
+        "preplan_count": len(preplan), "preplan_amount": amount(preplan),
         "returns_count": len(returns), "returns_amount": amount(returns),
         "dormant_count": len(dormant), "dormant_amount": amount(dormant),
         "returned_to_production": len(returned), "returned_to_production_amount": amount(returned),
@@ -1878,6 +1884,7 @@ def derive_production_period(
         nr = [row for row in new if str(row.get("expert") or "Не указан") == name]
         cr = [row for row in closed if str(row.get("expert") or "Не указан") == name]
         ar = [row for row in active if str(row.get("expert") or "Не указан") == name]
+        pp = [row for row in preplan if str(row.get("expert") or "Не указан") == name]
         rr = [row for row in returns if str(row.get("expert") or "Не указан") == name]
         breakdown = defaultdict(lambda: {"closed_count": 0, "closed_amount": 0.0, "days": [], "normed": 0, "in_norm": 0})
         for row in cr:
@@ -1899,6 +1906,7 @@ def derive_production_period(
         experts.append({
             "name": name, "new_count": len(nr), "active_count": len(ar),
             "active_companies_count": unique_active_company_count(ar), "returns_count": len(rr),
+            "preplan_count": len(pp), "preplan_amount": amount(pp),
             **aggregate_prod_rows(cr), "products": expert_products,
         })
     experts.sort(key=lambda row: (-row["closed_amount"], row["name"]))
@@ -1943,7 +1951,7 @@ def derive_production_period(
         buckets["1–7 дней" if days <= 7 else "8–14 дней" if days <= 14 else "15–30 дней" if days <= 30 else "30+ дней"] += 1
 
     derived_details = {
-        "new": new, "closed": closed, "period_closed": period_closed, "active": active, "returns": returns,
+        "new": new, "closed": closed, "period_closed": period_closed, "active": active, "preplan": preplan, "returns": returns,
         "capacity": capacity, "dormant": dormant, "returned": returned,
         "dormant_to_production": dormant_to_production, "dormant_to_return": dormant_to_return,
         "overdue": overdue, "dormant_entered_since_month_start": dormant_entered_since_month_start,
@@ -2078,7 +2086,7 @@ def filter_prod_details(details, metric, expert=None, product=None, stage=None, 
     metric_map={
         "closed_count":"closed","closed_amount":"closed","avg_check":"closed","avg_production_days":"closed","avg_deviation_days":"closed","within_norm_pct":"closed","nps_avg":"closed","act_share_pct":"closed",
         "new_count":"new","new_amount":"new","period_closed_count":"period_closed","period_closed_amount":"period_closed","new_to_success_pct":"period_closed",
-        "capacity_count":"capacity","capacity_amount":"capacity","returns_count":"returns","returns_amount":"returns",
+        "capacity_count":"capacity","capacity_amount":"capacity","preplan_count":"preplan","preplan_amount":"preplan","returns_count":"returns","returns_amount":"returns",
         "dormant_count":"dormant_expected","dormant_with_reason_pct":"dormant_expected","dormant_with_reason_count":"dormant_expected","dormant_all_with_reason_count":"dormant","active_stuck_with_reason_count":"active_stuck_with_reason","active_stuck_with_reason_expected_month_count":"active_stuck_with_reason_expected_month","returned_to_production":"returned","stuck_flow_current":"dormant","stuck_flow_growth":"dormant_entered_since_month_start","stuck_flow_returns":"dormant_to_return","stuck_flow_to_production":"dormant_to_production","overdue":"overdue",
         "dormant_expected_count":"dormant_expected","dormant_overdue_count":"dormant_overdue",
         "active_missing_expected_count":"active_missing_expected","active_missing_service_count":"active_missing_service",
