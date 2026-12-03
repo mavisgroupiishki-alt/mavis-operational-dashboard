@@ -299,7 +299,9 @@ function contractorCashCarryoverMetric(){
   const rows=Array.isArray(cash.rows)?cash.rows:[];
   const outside=Array.isArray(cash.outside_payments)?cash.outside_payments:[];
   const asOf=String(cash.as_of||"").split("-").reverse().join(".")||"сегодня";
-  const note=`На ${asOf} · ${fmt(rows.length)} планов${outside.length?` · ${fmt(outside.length)} исключений`:""}`;
+  const note=cash.manual_reconciled
+    ?String(cash.snapshot_label||"Ручная сверка")
+    :`На ${asOf} · ${fmt(rows.length)} планов${outside.length?` · ${fmt(outside.length)} исключений`:""}`;
   return salesSummaryMetric("Переходящий остаток подрядчиков",Number(cash.closing_amount||0),"money",0,note,false,"contractor_cash_carryover");
 }
 function commissionCorrectionMetric(){
@@ -1040,7 +1042,9 @@ function openFinanceDrill(kind,group="",week="",period=""){
     $("#drillSearch").value="";$("#drillTitle").textContent="Хвост выплат подрядчикам";
     const cash=finance.contractor_cash_carryover||{};
     $("#drillSubtitle").textContent=cash.available
-      ?"Старые планы закрываются банковскими выплатами по FIFO. Оплаты без старого плана показаны отдельно и не меняют остаток молча."
+      ?(cash.manual_reconciled
+        ?"Сверка октября внесена по вашей подтверждённой таблице. В остатке только Гевальд 500 BYN и Верситаль 100 BYN."
+        :"Старые планы закрываются банковскими выплатами по FIFO. Оплаты без старого плана показаны отдельно и не меняют остаток молча.")
       :"Источник расчёта ещё обновляется.";
     $("#drillDialog").showModal();renderContractorCashCarryoverDrill();return;
   }
@@ -2420,7 +2424,7 @@ window.addEventListener("DOMContentLoaded",()=>{
     const b=document.createElement("span");
     b.id="buildMarker";
     b.className="build-marker";
-    b.textContent="v3.6.54";
+    b.textContent="v3.6.55";
     top.appendChild(b);
   }
 });

@@ -16,6 +16,7 @@ class SalesSummaryPlansTest(unittest.TestCase):
         self.assertIn('salesSummaryMetric("Корректировка фактического подрядчика"', source)
         self.assertIn("function contractorCashCarryoverMetric", source)
         self.assertIn('salesSummaryMetric("Переходящий остаток подрядчиков"', source)
+        self.assertIn("cash.manual_reconciled", source)
         self.assertIn('false,"contractor_cash_carryover"', source)
         self.assertIn("Оплаты в периоде", source)
         self.assertIn("Требуют ручной проверки", source)
