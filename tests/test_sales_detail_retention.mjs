@@ -161,6 +161,23 @@ test("sales breakdown includes an expert who closed a sales deal", () => {
   assert.deepEqual(Array.from(context.managers(), row => row.name), ["Ирина", "Екатерина"]);
 });
 
+test("employee breakdown excludes CRM-only sales without a confirmed receipt", () => {
+  assert.ok(managersMatch, "managers must exist");
+  const context = {
+    selectedManagers: () => ["Ирина"],
+    employeeName: value => String(value || "").match(/^\d+$/) ? "" : value,
+    financeEmployeeNames: () => ["Ирина"],
+    state: {sales: {managers: [
+      {name: "Ирина", total: {metrics: {sales: 0}}},
+      {name: "Татьяна", total: {metrics: {sales: 1, sales_amount: 1050}}},
+      {name: "2302", total: {metrics: {sales: 1}}},
+    ]}},
+  };
+  vm.createContext(context);
+  vm.runInContext(`${managersMatch[0]};globalThis.managers=managers;`, context);
+  assert.deepEqual(Array.from(context.managers(), row => row.name), ["Ирина"]);
+});
+
 test("a compact background snapshot retains the loaded sales detail for its period", () => {
   assert.ok(match, "preserveSalesDetails must exist");
   const context = {};
