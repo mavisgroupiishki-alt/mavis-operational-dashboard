@@ -1478,7 +1478,7 @@ function renderSales(){
   if(salesWorkspaceTab==="daily"){renderDailySales();return}
   const x=state.sales.overall.total.metrics,financial=financialSalesMetrics(x);
   const cleanRevenuePlan=getPlan("sales","sales_amount"),salesPlan=getPlan("sales","sales"),averageCheckPlan=getPlan("sales","average_check");
-  const cleanRevenue=financeValue("value"),contractors=financeValue("contractor_amount"),bankContractors=financeValue("contractor_bank_paid");
+  const cleanRevenue=financeValue("clean_revenue_period")??financeValue("value"),contractors=financeValue("contractor_amount"),bankContractors=financeValue("contractor_bank_paid");
   const preplan=state.sales.preplan||{};
   const legacy=usesDealAmountRevenue();
   const sf=state.sales.sale_filter||{};
@@ -2549,7 +2549,7 @@ window.addEventListener("DOMContentLoaded",()=>{
     const b=document.createElement("span");
     b.id="buildMarker";
     b.className="build-marker";
-    b.textContent="v3.6.59";
+    b.textContent="v3.6.60";
     top.appendChild(b);
   }
 });
