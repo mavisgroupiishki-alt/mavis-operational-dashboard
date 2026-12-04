@@ -132,8 +132,9 @@ test("manager table renders when there are sales outside the selected team", () 
     managers: () => [{ name: "Ирина", total: { metrics: { deals: 1, sales: 1, sales_amount: 100 } } }],
     salesPeopleByRole: () => ({managers:[{ name: "Ирина", total: { metrics: { deals: 1, sales: 1, sales_amount: 100 } } }],experts:[],all:[{ name: "Ирина", total: { metrics: { deals: 1, sales: 1, sales_amount: 100 } } }]}),
     managerIncomingRevenue: () => 100,
+    managerConfirmedDealCount: () => 1,
     rnpIncomingRevenue: () => ({total:100}),
-    unclassifiedCleanRevenueRows: () => [],
+    unallocatedIncomingRevenueRows: () => [],
     esc: x => x,
     tdLink: x => String(x),
     fmt: x => String(x),
@@ -144,14 +145,15 @@ test("manager table renders when there are sales outside the selected team", () 
   assert.doesNotThrow(() => context.salesOperationalManagerTable());
 });
 
-test("sales breakdown includes an expert who closed a sales deal", () => {
+test("sales breakdown keeps only eligible managers and experts when finance is unavailable", () => {
   assert.ok(managersMatch, "managers must exist");
   const context = {
     selectedManagers: () => ["Ирина"],
+    selectedExperts: () => ["Екатерина"],
     employeeName: value => String(value || "").match(/^\d+$/) ? "" : value,
     financeEmployeeNames: () => null,
     state: {sales: {managers: [
-      {name: "Ирина", total: {metrics: {sales: 0}}},
+      {name: "Ирина", total: {metrics: {sales: 1}}},
       {name: "Екатерина", total: {metrics: {sales: 2}}},
       {name: "Без продаж", total: {metrics: {sales: 0}}},
     ]}},
@@ -161,21 +163,23 @@ test("sales breakdown includes an expert who closed a sales deal", () => {
   assert.deepEqual(Array.from(context.managers(), row => row.name), ["Ирина", "Екатерина"]);
 });
 
-test("employee breakdown excludes CRM-only sales without a confirmed receipt", () => {
+test("employee breakdown excludes CRM-only sales and payment rows outside the team roster", () => {
   assert.ok(managersMatch, "managers must exist");
   const context = {
     selectedManagers: () => ["Ирина"],
+    selectedExperts: () => ["Екатерина"],
     employeeName: value => String(value || "").match(/^\d+$/) ? "" : value,
-    financeEmployeeNames: () => ["Ирина"],
+    financeEmployeeNames: () => ["Ирина", "Татьяна", "Екатерина"],
     state: {sales: {managers: [
       {name: "Ирина", total: {metrics: {sales: 0}}},
       {name: "Татьяна", total: {metrics: {sales: 1, sales_amount: 1050}}},
+      {name: "Екатерина", total: {metrics: {sales: 1, sales_amount: 970}}},
       {name: "2302", total: {metrics: {sales: 1}}},
     ]}},
   };
   vm.createContext(context);
   vm.runInContext(`${managersMatch[0]};globalThis.managers=managers;`, context);
-  assert.deepEqual(Array.from(context.managers(), row => row.name), ["Ирина"]);
+  assert.deepEqual(Array.from(context.managers(), row => row.name), ["Ирина", "Екатерина"]);
 });
 
 test("a compact background snapshot retains the loaded sales detail for its period", () => {
