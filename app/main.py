@@ -1078,11 +1078,18 @@ async def enrich_clean_revenue_deal_rows(month: str, rows: list[dict]) -> list[d
         source_missing = not str(deal.get("SOURCE_ID") or "").strip() and not str(deal.get("SOURCE_DESCRIPTION") or "").strip()
         group = sales_block(client_type, source, source_missing=source_missing) if category_id == 0 else "Не распределено"
         period_type = "current" if created and month_start <= created else "previous"
+        manager_id = str(deal.get("ASSIGNED_BY_ID") or "").strip()
+        manager_name = user_name(meta, manager_id) if manager_id else ""
+        # `user_name` returns the ID as a diagnostic fallback. A numeric ID is
+        # not a usable employee label and must not become a financial owner.
+        if manager_name == manager_id or manager_name == "Не указан":
+            manager_name = ""
         enriched.append({
             **row,
             "group": group if deal else "Не распределено",
             "period_type": period_type,
-            "manager": user_name(meta, deal.get("ASSIGNED_BY_ID")) if deal else "",
+            "manager": manager_name if deal else "",
+            "manager_id": manager_id if deal else "",
             "source": source,
             "client_type": client_type or "Не указан",
             "url": f"{client.portal}/crm/deal/details/{row['deal_id']}/" if deal else "",
@@ -1136,7 +1143,8 @@ async def load_clean_revenue(month: str):
         value = float(payload.get("cleanRevenueWithCarryover", period_value + carryover_net))
         if not payload.get("ok") or not all(math.isfinite(item) for item in (period_value, value, contractor_amount, carryover_credit, carryover_debit, carryover_net)):
             return {"status": "unavailable", "value": None, "reason": "source_invalid_payload"}
-        deal_revenue_rows = await enrich_clean_revenue_deal_rows(month, clean_revenue_deal_rows(payload))
+        raw_deal_revenue_rows = clean_revenue_deal_rows(payload)
+        deal_revenue_rows = await enrich_clean_revenue_deal_rows(month, raw_deal_revenue_rows)
         payment_revenue_rows = await enrich_clean_revenue_deal_rows(month, clean_revenue_payment_rows(payload))
         returns_in_period = clean_revenue_returns(payload)
         contractor_cash_carryover = clean_revenue_contractor_cash_carryover(payload)
@@ -1154,6 +1162,15 @@ async def load_clean_revenue(month: str):
             returns_amount = 0.0
         if not math.isfinite(returns_amount) or returns_amount < 0:
             returns_amount = 0.0
+        # The detailed ledger is the source used to split the total between
+        # employees. Use the same confirmed-receipt sum in the headline card
+        # whenever that ledger is available, so both views reconcile exactly.
+        ledger_incoming = None
+        if isinstance(payload.get("dealRevenueRows"), list):
+            ledger_incoming = round(sum(
+                row["bank_confirmed"] + row["manual_confirmed"]
+                for row in raw_deal_revenue_rows
+            ), 2)
         result = {
             "status": "online",
             "value": round(value, 2),
@@ -1168,7 +1185,7 @@ async def load_clean_revenue(month: str):
             "contractor_bank_paid": None,
             "contractor_bank_transactions": [],
             # Recover gross receipts before the deal-based contractor reserve.
-            "incoming_amount": round(value + contractor_amount, 2),
+            "incoming_amount": ledger_incoming if ledger_incoming is not None else round(value + contractor_amount, 2),
             "returns_amount": round(returns_amount, 2),
             "returns_in_period": returns_in_period,
             "contractor_cash_carryover": contractor_cash_carryover,

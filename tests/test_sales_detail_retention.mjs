@@ -9,6 +9,7 @@ const match = source.match(/function preserveSalesDetails\(previous,nextSales,ke
 const freshnessMatch = source.match(/function salesDetailsNeedRefresh\(sales,snapshotUpdatedAt\)\{[\s\S]*?\n\}/);
 const totalConversionMatch = source.match(/function rnpTotalDealToSaleRate\(c,p,t\)\{[\s\S]*?\n\}/);
 const cleanRevenueMatch = source.match(/function rnpCleanRevenue\(filter=\{\}\)\{[\s\S]*?\n\}/);
+const incomingRevenueMatch = source.match(/function rnpIncomingRevenue\(filter=\{\}\)\{[\s\S]*?\n\}/);
 const managerTableMatch = source.match(/function salesOperationalManagerTable\(\)\{[\s\S]*?\n\}/);
 const managersMatch = source.match(/function managers\(\)\{[\s\S]*?\n\}/);
 const financeDrillMatch = source.match(/function openFinanceDrill\(kind,group="",week="",period=""\)\{[\s\S]*?\n\}/);
@@ -49,7 +50,7 @@ test("sales block revenue opens exactly its linked deal rows for the selected pe
     ], payment_revenue_rows: []}},
     RNP_GROUPS: [{key:"cold"},{key:"other"}], rnpWeekRanges: () => [],
     $: selector => {if (!elements.has(selector)) elements.set(selector, {showModal(){}}); return elements.get(selector);},
-    renderDrillRows: () => {}, drillMeta: null, drillRows: [], drillOffset: 0, drillTotal: 0,
+    renderDrillRows: () => {}, setDrillAction: () => {}, drillMeta: null, drillRows: [], drillOffset: 0, drillTotal: 0,
   };
   vm.createContext(context);
   vm.runInContext(`${financeDrillMatch[0]};globalThis.openFinanceDrill=openFinanceDrill;`, context);
@@ -103,14 +104,36 @@ test("clean revenue is summed from the linked payment-schedule deals, not alloca
   );
 });
 
+test("employee revenue uses confirmed receipts rather than the CRM deal amount", () => {
+  assert.ok(incomingRevenueMatch, "rnpIncomingRevenue must exist");
+  const context = { usesDealAmountRevenue: () => false, state: { clean_revenue: {
+    status: "online", deal_revenue_available: true,
+    deal_revenue_rows: [
+      { manager: "Ирина", period_type: "current", bank_confirmed: 800, manual_confirmed: 200, clean_revenue: 700 },
+      { manager: "Ирина", period_type: "previous", bank_confirmed: 100, manual_confirmed: 0, clean_revenue: 80 },
+      { manager: "Татьяна", period_type: "current", bank_confirmed: 0, manual_confirmed: 0, clean_revenue: 0 },
+    ],
+  } } };
+  context.financeRevenueRows = filter => context.state.clean_revenue.deal_revenue_rows.filter(row => Object.entries(filter).every(([key, value]) => row?.[key] === value));
+  vm.createContext(context);
+  vm.runInContext(`${incomingRevenueMatch[0]};globalThis.rnpIncomingRevenue=rnpIncomingRevenue;`, context);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(context.rnpIncomingRevenue({ manager: "Ирина" }))),
+    { current: 1000, previous: 100, total: 1100 },
+  );
+  assert.equal(context.rnpIncomingRevenue({ manager: "Татьяна" }).total, 0);
+});
+
 test("manager table renders when there are sales outside the selected team", () => {
   assert.ok(managerTableMatch, "salesOperationalManagerTable must exist");
   const context = {
     usesDealAmountRevenue: () => false,
     state: { sales: { overall: { total: { metrics: { deals: 3, sales: 2, sales_amount: 300 } } } } },
     managers: () => [{ name: "Ирина", total: { metrics: { deals: 1, sales: 1, sales_amount: 100 } } }],
-    managerCleanRevenue: () => 80,
-    otherManagersCleanRevenue: () => 160,
+    salesPeopleByRole: () => ({managers:[{ name: "Ирина", total: { metrics: { deals: 1, sales: 1, sales_amount: 100 } } }],experts:[],all:[{ name: "Ирина", total: { metrics: { deals: 1, sales: 1, sales_amount: 100 } } }]}),
+    managerIncomingRevenue: () => 100,
+    rnpIncomingRevenue: () => ({total:100}),
+    unclassifiedCleanRevenueRows: () => [],
     esc: x => x,
     tdLink: x => String(x),
     fmt: x => String(x),
@@ -125,6 +148,8 @@ test("sales breakdown includes an expert who closed a sales deal", () => {
   assert.ok(managersMatch, "managers must exist");
   const context = {
     selectedManagers: () => ["Ирина"],
+    employeeName: value => String(value || "").match(/^\d+$/) ? "" : value,
+    financeEmployeeNames: () => null,
     state: {sales: {managers: [
       {name: "Ирина", total: {metrics: {sales: 0}}},
       {name: "Екатерина", total: {metrics: {sales: 2}}},

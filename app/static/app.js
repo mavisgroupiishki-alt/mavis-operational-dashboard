@@ -136,11 +136,30 @@ function availableTeamUsers(){
   return (state?.available_users||[]).map(name=>({name,active:true}));
 }
 function teamUserOptions(){return availableTeamUsers().map(user=>`<option value="${attr(user.name)}">${esc(user.name)}${user.active===false?" · уволен":""}</option>`).join('')}
+function employeeName(value){
+  const name=String(value??"").trim();
+  return name&&!/^\d+$/.test(name)?name:"";
+}
+function financeRevenueRows(filter={}){
+  const finance=state?.clean_revenue||{};
+  if(!["online","stale"].includes(finance.status)||finance.deal_revenue_available!==true||!Array.isArray(finance.deal_revenue_rows))return null;
+  return finance.deal_revenue_rows.filter(row=>Object.entries(filter).every(([key,value])=>row?.[key]===value));
+}
+function financeEmployeeNames(){
+  const rows=financeRevenueRows({});
+  return rows===null?null:[...new Set(rows.map(row=>employeeName(row.manager)).filter(Boolean))];
+}
 function managers(){
   const selected=new Set(selectedManagers());
   // Any colleague who closed a deal in Sales belongs in this month's sales
   // breakdown; the roster is still used to add colleagues without a sale yet.
-  return (state?.sales?.managers||[]).filter(row=>selected.has(row.name)||Number(row?.total?.metrics?.sales||0)>0);
+  const rows=(state?.sales?.managers||[]).filter(row=>employeeName(row.name));
+  const financePeople=financeEmployeeNames();
+  if(financePeople!==null){
+    const known=new Map(rows.map(row=>[row.name,row]));
+    return financePeople.map(name=>known.get(name)||{name,total:{metrics:{}},groups:[],sources:[]});
+  }
+  return rows.filter(row=>selected.has(row.name)||Number(row?.total?.metrics?.sales||0)>0);
 }
 function salesPeopleByRole(){
   const expertsByName=new Set(selectedExperts());
@@ -716,40 +735,46 @@ function managerCleanRevenue(manager){
   return rnpCleanRevenue({manager}).total;
 }
 
+function managerIncomingRevenue(manager){
+  return rnpIncomingRevenue({manager}).total;
+}
+
 function unclassifiedCleanRevenueRows(){
   const finance=state?.clean_revenue||{};
   if(!["online","stale"].includes(finance.status)||finance.deal_revenue_available!==true||!Array.isArray(finance.deal_revenue_rows))return null;
   return finance.deal_revenue_rows
-    .filter(row=>row.group==="Не распределено"||!String(row.manager||"").trim());
+    .filter(row=>!employeeName(row.manager));
 }
 
 function salesOperationalManagerTable(){
-  const legacy=usesDealAmountRevenue(),columns=legacy?4:5,roles=salesPeopleByRole();
+  const legacy=usesDealAmountRevenue(),columns=4,roles=salesPeopleByRole();
   const total=rows=>rows.reduce((summary,row)=>{
     const metrics=row.total?.metrics||{};
     summary.deals+=Number(metrics.deals||0);
     summary.sales+=Number(metrics.sales||0);
     summary.salesAmount+=Number(metrics.sales_amount||0);
     if(!legacy){
-      const cleanRevenue=managerCleanRevenue(row.name);
-      if(cleanRevenue===null)summary.cleanAvailable=false;
-      else summary.cleanRevenue+=Number(cleanRevenue||0);
+      const incoming=managerIncomingRevenue(row.name);
+      if(incoming===null)summary.incomingAvailable=false;
+      else summary.incoming+=Number(incoming||0);
     }
     return summary;
-  },{deals:0,sales:0,salesAmount:0,cleanRevenue:0,cleanAvailable:true});
+  },{deals:0,sales:0,salesAmount:0,incoming:0,incomingAvailable:true});
   const personRow=person=>{
-    const metrics=person.total?.metrics||{},cleanRevenue=legacy?null:managerCleanRevenue(person.name);
-    return `<tr><td>${esc(person.name)}</td><td class="num">${tdLink(metrics.deals,"sales","deals","num",{period_type:"total",manager:person.name})}</td><td class="num">${tdLink(metrics.sales,"sales","sales","num",{period_type:"total",manager:person.name})}</td><td class="num">${tdLink(metrics.sales_amount,"sales","sales_amount","money",{period_type:"total",manager:person.name})}</td>${legacy?"":`<td class="num">${cleanRevenue===null?"—":money(cleanRevenue)}</td>`}</tr>`;
+    const metrics=person.total?.metrics||{},incoming=legacy?null:managerIncomingRevenue(person.name);
+    return `<tr><td>${esc(person.name)}</td><td class="num">${tdLink(metrics.deals,"sales","deals","num",{period_type:"total",manager:person.name})}</td><td class="num">${tdLink(metrics.sales,"sales","sales","num",{period_type:"total",manager:person.name})}</td>${legacy?`<td class="num">${tdLink(metrics.sales_amount,"sales","sales_amount","money",{period_type:"total",manager:person.name})}</td>`:`<td class="num">${incoming===null?"—":money(incoming)}</td>`}</tr>`;
   };
   const totalRow=(label,rows,kind)=>{
     const summary=total(rows);
-    return `<tr class="sales-manager-total ${kind}"><th>${esc(label)}</th><th class="num">${fmt(summary.deals)}</th><th class="num">${fmt(summary.sales)}</th><th class="num">${money(summary.salesAmount)}</th>${legacy?"":`<th class="num">${summary.cleanAvailable?money(summary.cleanRevenue):"—"}</th>`}</tr>`;
+    return `<tr class="sales-manager-total ${kind}"><th>${esc(label)}</th><th class="num">${fmt(summary.deals)}</th><th class="num">${fmt(summary.sales)}</th><th class="num">${legacy?money(summary.salesAmount):summary.incomingAvailable?money(summary.incoming):"—"}</th></tr>`;
   };
   const group=(title,rows,totalLabel,kind)=>`<tr class="sales-manager-group"><th colspan="${columns}">${esc(title)}</th></tr>${rows.map(personRow).join("")||`<tr><td colspan="${columns}" class="muted">Продаж в выбранном месяце нет.</td></tr>`}${totalRow(totalLabel,rows,kind)}`;
   const unclassified=typeof unclassifiedCleanRevenueRows==="function"?unclassifiedCleanRevenueRows():null;
-  const unclassifiedAmount=unclassified===null?null:unclassified.reduce((sum,row)=>sum+Number(row.clean_revenue||0),0);
-  const otherRow=unclassified?.length?`<tr class="sales-manager-other"><td>Не распределено в графике</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num"><button type="button" class="table-drill-link" data-finance-drill="unclassified">${money(unclassifiedAmount)}</button></td></tr>`:"";
-  return `<div class="scroll-x"><table><thead><tr><th>Сотрудник</th><th class="num">Сделки</th><th class="num">Продажи</th><th class="num">${legacy?"Сумма продаж Bitrix":"Сумма продаж CRM"}</th>${legacy?"":"<th class='num'>Чистая выручка*</th>"}</tr></thead><tbody>${group("Отдел продаж",roles.managers,"Отдел продаж — итого","sales-team")}${group("Эксперты в продажах",roles.experts,"Эксперты в продажах — итого","experts-team")}${totalRow("Итого: оба отдела",roles.all,"all-sales")}${otherRow}</tbody></table></div>`;
+  const unclassifiedAmount=unclassified===null?null:unclassified.reduce((sum,row)=>sum+Number(row.bank_confirmed||0)+Number(row.manual_confirmed||0),0);
+  const otherRow=unclassified?.length?`<tr class="sales-manager-other"><td>Не распределено: ответственный не найден</td><td class="num">—</td><td class="num">—</td><td class="num"><button type="button" class="table-drill-link" data-finance-drill="unclassified">${money(unclassifiedAmount)}</button></td></tr>`:"";
+  const totalIncoming=legacy?null:rnpIncomingRevenue({}).total;
+  const reconciliation=!legacy?`<tr class="sales-manager-total all-sales"><th>Итого подтверждённые поступления</th><th class="num">—</th><th class="num">—</th><th class="num">${totalIncoming===null?"—":money(totalIncoming)}</th></tr>`:"";
+  return `<div class="scroll-x"><table><thead><tr><th>Сотрудник</th><th class="num">Сделки CRM</th><th class="num">Продажи CRM</th><th class="num">${legacy?"Сумма продаж Bitrix":"Подтверждённые поступления"}</th></tr></thead><tbody>${group("Отдел продаж",roles.managers,"Отдел продаж — итого","sales-team")}${group("Эксперты в продажах",roles.experts,"Эксперты в продажах — итого","experts-team")}${totalRow("Итого: оба отдела",roles.all,"all-sales")}${otherRow}${reconciliation}</tbody></table></div>`;
 }
 
 
@@ -1056,6 +1081,16 @@ function rnpCleanRevenue(filter={}){
   const previous=rows.filter(row=>row.period_type!=="current").reduce((sum,row)=>sum+Number(row.clean_revenue||0),0);
   return {current,previous,total:current+previous};
 }
+function rnpIncomingRevenue(filter={}){
+  if(usesDealAmountRevenue())return rnpCleanRevenue(filter);
+  const rows=financeRevenueRows(filter);
+  if(rows===null)return {current:null,previous:null,total:null};
+  const totalFor=period=>rows
+    .filter(row=>period==="current"?row.period_type==="current":row.period_type!=="current")
+    .reduce((sum,row)=>sum+Number(row.bank_confirmed||0)+Number(row.manual_confirmed||0),0);
+  const current=totalFor("current"),previous=totalFor("previous");
+  return {current,previous,total:current+previous};
+}
 function rnpTemporaryAllocation(group){
   const finance=state?.clean_revenue||{},index=RNP_GROUPS.findIndex(cfg=>cfg.key===group);
   if(usesDealAmountRevenue()||index<0||!["online","stale"].includes(finance.status)||finance.deal_revenue_available!==true||!Array.isArray(finance.deal_revenue_rows)||finance.value===null||finance.value===undefined||!Number.isFinite(Number(finance.value)))return 0;
@@ -1351,16 +1386,20 @@ function rnpBlock(cfg){
 
 function rnpManagerMatrix(){
   return managers().map(m=>{
-    const groups=RNP_GROUPS.map(cfg=>({cfg,g:(m.groups||[]).find(x=>x.name===cfg.key)}));
-    return `<details class="rnp-manager"><summary><div><strong>${esc(m.name)}</strong><span>разбивка по трём блокам продаж</span></div><div><b>${money(m.total.metrics.sales_amount)}</b><span>${fmt(m.total.metrics.sales)} продаж</span></div></summary>
+    const total=rnpIncomingRevenue({manager:m.name});
+    const definitions=[...RNP_GROUPS,{key:"Не распределено",title:"Не распределено в блоках"}];
+    const groups=definitions.map(cfg=>({cfg,g:(m.groups||[]).find(x=>x.name===cfg.key),revenue:rnpIncomingRevenue({manager:m.name,group:cfg.key})})).filter(({g,revenue})=>g||Number(revenue.total||0)!==0);
+    const metrics=m.total?.metrics||{};
+    return `<details class="rnp-manager"><summary><div><strong>${esc(m.name)}</strong><span>подтверждённые поступления по блокам</span></div><div><b>${optionalMoney(total.total)}</b><span>${fmt(metrics.sales||0)} продаж CRM</span></div></summary>
       <div class="rnp-manager-body">${groups.map(({cfg,g})=>{
         const c=g?.current?.metrics||{},p=g?.previous?.metrics||{};
-        const sources=(m.sources||[]).filter(x=>x.group===cfg.key).sort((a,b)=>(b.total.metrics.sales_amount||0)-(a.total.metrics.sales_amount||0));
+        const revenue=rnpIncomingRevenue({manager:m.name,group:cfg.key});
+        const sources=[...new Set((financeRevenueRows({manager:m.name,group:cfg.key})||[]).map(row=>String(row.source||"Не указан")))].sort();
         const mini=cfg.key==="Повторные продажи по базе"
-          ? `Сделки ${fmt(c.deals||0)} · слито ${fmt(c.lost_deals||0)} · продажи ${fmt(c.sales||0)} · ${money(c.sales_amount||0)}`
-          : `Лиды ${fmt(c.leads||0)} · квал. ${fmt(c.qualified||0)} · сделки ${fmt(c.deals||0)} · продажи ${fmt(c.sales||0)} · ${money(c.sales_amount||0)}`;
-        return `<details class="rnp-manager-group"><summary><strong>${esc(cfg.title)}</strong><span>${mini}</span><small>хвост ${money(p.sales_amount||0)}</small></summary>
-          <div class="rnp-manager-sources">${sources.map(s=>`<details><summary><span>${esc(s.name)}</span><span>${fmt(s.current.metrics.sales)} продаж · ${money(s.current.metrics.sales_amount)} · хвост ${money(s.previous.metrics.sales_amount)}</span></summary>${sourcePeriodRows(s,m.name,cfg.key)}</details>`).join("")||'<div class="empty-inline">Нет источников</div>'}</div>
+          ? `Сделки CRM ${fmt(c.deals||0)} · слито ${fmt(c.lost_deals||0)} · продажи CRM ${fmt(c.sales||0)} · поступления ${optionalMoney(revenue.total)}`
+          : `Лиды ${fmt(c.leads||0)} · квал. ${fmt(c.qualified||0)} · сделки CRM ${fmt(c.deals||0)} · продажи CRM ${fmt(c.sales||0)} · поступления ${optionalMoney(revenue.total)}`;
+        return `<details class="rnp-manager-group"><summary><strong>${esc(cfg.title)}</strong><span>${mini}</span><small>хвост ${optionalMoney(revenue.previous)}</small></summary>
+          <div class="rnp-manager-sources">${sources.map(source=>{const sourceRevenue=rnpIncomingRevenue({manager:m.name,group:cfg.key,source});return `<details><summary><span>${esc(source)}</span><span>подтверждено ${optionalMoney(sourceRevenue.total)} · хвост ${optionalMoney(sourceRevenue.previous)}</span></summary><div class="source-period-table"><div class="source-period-row"><span class="period-name">Отчётный период</span><b>${optionalMoney(sourceRevenue.current)}</b></div><div class="source-period-row"><span class="period-name">Хвост</span><b>${optionalMoney(sourceRevenue.previous)}</b></div></div></details>`}).join("")||'<div class="empty-inline">Подтверждённых поступлений нет</div>'}</div>
         </details>`;
       }).join("")}</div>
     </details>`;

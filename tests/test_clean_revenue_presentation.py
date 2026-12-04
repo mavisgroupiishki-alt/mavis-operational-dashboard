@@ -253,6 +253,46 @@ class CleanRevenuePresentationTests(unittest.TestCase):
         self.assertEqual(enriched[0]["period_type"], "current")
         self.assertEqual(enriched[0]["manager"], "Ирина")
 
+    def test_finance_rows_do_not_expose_an_unknown_manager_id_as_a_person(self):
+        rows = main.clean_revenue_deal_rows({"dealRevenueRows": [{
+            "dealId": "44", "dealTitle": "Платёж", "bankConfirmed": 1000,
+            "manualConfirmed": 0, "contractorApplied": 0, "cleanRevenue": 1000,
+        }]})
+        deal = {
+            "ID": "44", "CATEGORY_ID": 0, "DATE_CREATE": "2026-09-11T10:00:00+03:00",
+            "ASSIGNED_BY_ID": "2302",
+        }
+        with (
+            patch.object(main.client, "meta", new=AsyncMock(return_value={"users": {}})),
+            patch.object(main.client, "deal_list", new=AsyncMock(return_value=[deal])),
+        ):
+            enriched = asyncio.run(main.enrich_clean_revenue_deal_rows("2026-09", rows))
+
+        self.assertEqual(enriched[0]["manager"], "")
+        self.assertEqual(enriched[0]["manager_id"], "2302")
+
+    def test_confirmed_receipts_are_derived_from_the_exact_deal_ledger(self):
+        response = MagicMock(status_code=200)
+        response.json.return_value = {
+            "ok": True, "cleanRevenue": 700, "contractorAmount": 300,
+            "dealRevenueRows": [{
+                "dealId": "44", "dealTitle": "Платёж", "bankConfirmed": 800,
+                "manualConfirmed": 200, "contractorApplied": 300, "cleanRevenue": 700,
+            }],
+        }
+        session = MagicMock(); session.get = AsyncMock(return_value=response)
+        context = MagicMock(); context.__aenter__ = AsyncMock(return_value=session); context.__aexit__ = AsyncMock(return_value=None)
+        with (
+            patch.object(main, "settings", replace(main.settings, clean_revenue_url="https://example.test/finance", clean_revenue_token="test")),
+            patch.object(main.httpx, "AsyncClient", return_value=context),
+            patch.object(main, "clean_revenue_cache", {}),
+            patch.object(main, "enrich_clean_revenue_deal_rows", new=AsyncMock(return_value=[])),
+            patch.object(main, "enrich_carryover_commission_rows", new=AsyncMock(return_value=[])),
+        ):
+            result = asyncio.run(main.load_clean_revenue("2026-09"))
+
+        self.assertEqual(result["incoming_amount"], 1000.0)
+
     def test_payment_rows_keep_the_ledger_date_for_weekly_net_revenue(self):
         payload = {"paymentRevenueRows": [{
             "dealId": "44", "dealTitle": "Сделка партнёра", "date": "2026-09-11",
