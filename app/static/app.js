@@ -257,7 +257,7 @@ function financeIsAvailable(finance=state?.clean_revenue||{}){return ["online","
 function cleanRevenueCaption(){
   const finance=state?.clean_revenue||{};
   if(finance.status==="deal_amount")return "Сумма успешных сделок Bitrix (OPPORTUNITY)";
-  if(finance.status==="online")return "Поступления минус подрядчики и возвраты периода";
+  if(finance.status==="online")return "Поступления минус подрядчики";
   if(finance.status==="stale")return "Последняя подтверждённая чистая выручка; источник обновляется";
   if(finance.status==="not_configured")return "Источник чистой выручки ещё не подключён";
   return "Чистая выручка временно недоступна";
@@ -781,20 +781,23 @@ function salesOperationalManagerTable(){
       ? `<tr><td>${esc(person.name)}</td><td class="num">${tdLink(metrics.deals,"sales","deals","num",{period_type:"total",manager:person.name})}</td><td class="num">${tdLink(metrics.sales,"sales","sales","num",{period_type:"total",manager:person.name})}</td><td class="num">${tdLink(metrics.sales_amount,"sales","sales_amount","money",{period_type:"total",manager:person.name})}</td></tr>`
       : `<tr><td>${esc(person.name)}</td><td class="num">${paidDeals===null?"—":fmt(paidDeals)}</td><td class="num">${incoming===null?"—":money(incoming)}</td></tr>`;
   };
-  const totalRow=(label,rows,kind)=>{
+  const totalRow=(label,rows,kind,extra={})=>{
     const summary=total(rows);
+    if(!legacy){
+      summary.incoming+=Number(extra.incoming||0);
+      summary.paidDeals+=Number(extra.paidDeals||0);
+    }
     return legacy
       ? `<tr class="sales-manager-total ${kind}"><th>${esc(label)}</th><th class="num">${fmt(summary.deals)}</th><th class="num">${fmt(summary.sales)}</th><th class="num">${money(summary.salesAmount)}</th></tr>`
       : `<tr class="sales-manager-total ${kind}"><th>${esc(label)}</th><th class="num">${summary.paidDealsAvailable?fmt(summary.paidDeals):"—"}</th><th class="num">${summary.incomingAvailable?money(summary.incoming):"—"}</th></tr>`;
   };
-  const group=(title,rows,totalLabel,kind)=>`<tr class="sales-manager-group"><th colspan="${columns}">${esc(title)}</th></tr>${rows.map(personRow).join("")||`<tr><td colspan="${columns}" class="muted">Продаж с подтверждённой оплатой в выбранном месяце нет.</td></tr>`}${totalRow(totalLabel,rows,kind)}`;
   const unclassified=typeof unallocatedIncomingRevenueRows==="function"?unallocatedIncomingRevenueRows():null;
   const unclassifiedAmount=unclassified===null?null:unclassified.reduce((sum,row)=>sum+Number(row.bank_confirmed||0)+Number(row.manual_confirmed||0),0);
   const unclassifiedDeals=unclassified===null?null:new Set(unclassified.map((row,index)=>String(row.deal_id||row.deal_title||index))).size;
-  const otherRow=unclassified?.length?(legacy?"":`<tr class="sales-manager-other"><td>Не распределено: ответственный вне состава</td><td class="num">${fmt(unclassifiedDeals)}</td><td class="num"><button type="button" class="table-drill-link" data-finance-drill="unclassified">${money(unclassifiedAmount)}</button></td></tr>`):"";
-  const totalIncoming=legacy?null:rnpIncomingRevenue({}).total;
-  const reconciliation=!legacy?`<tr class="sales-manager-total all-sales"><th>Итого подтверждённые поступления</th><th class="num">—</th><th class="num">${totalIncoming===null?"—":money(totalIncoming)}</th></tr>`:"";
-  return `<div class="scroll-x"><table><thead><tr>${legacy?`<th>Сотрудник</th><th class="num">Сделки CRM</th><th class="num">Продажи CRM</th><th class="num">Сумма продаж Bitrix</th>`:`<th>Сотрудник</th><th class="num">Оплаченные сделки</th><th class="num">Подтверждённые поступления</th>`}</tr></thead><tbody>${group("Отдел продаж",roles.managers,"Отдел продаж — итого","sales-team")}${group("Эксперты в продажах",roles.experts,"Эксперты в продажах — итого","experts-team")}${totalRow("Итого: оба отдела",roles.all,"all-sales")}${otherRow}${reconciliation}</tbody></table></div>`;
+  const unallocated=unclassified?.length?{paidDeals:unclassifiedDeals,incoming:unclassifiedAmount}:{};
+  const unallocatedRow=unclassified?.length?(legacy?"":`<tr class="sales-manager-other"><td>Оплаты без ответственного</td><td class="num">${fmt(unclassifiedDeals)}</td><td class="num"><button type="button" class="table-drill-link" data-finance-drill="unclassified">${money(unclassifiedAmount)}</button></td></tr>`):"";
+  const group=(title,rows,totalLabel,kind,extra={},row="")=>`<tr class="sales-manager-group"><th colspan="${columns}">${esc(title)}</th></tr>${rows.map(personRow).join("")||`<tr><td colspan="${columns}" class="muted">Продаж с подтверждённой оплатой в выбранном месяце нет.</td></tr>`}${row}${totalRow(totalLabel,rows,kind,extra)}`;
+  return `<div class="scroll-x"><table><thead><tr>${legacy?`<th>Сотрудник</th><th class="num">Сделки CRM</th><th class="num">Продажи CRM</th><th class="num">Сумма продаж Bitrix</th>`:`<th>Сотрудник</th><th class="num">Оплаченные сделки</th><th class="num">Подтверждённые поступления</th>`}</tr></thead><tbody>${group("Отдел продаж",roles.managers,"Отдел продаж — итого","sales-team",unallocated,unallocatedRow)}${group("Эксперты в продажах",roles.experts,"Эксперты в продажах — итого","experts-team")}${totalRow("Итого: оба отдела",roles.all,"all-sales",unallocated)}</tbody></table></div>`;
 }
 
 
@@ -1475,7 +1478,7 @@ function renderSales(){
   if(salesWorkspaceTab==="daily"){renderDailySales();return}
   const x=state.sales.overall.total.metrics,financial=financialSalesMetrics(x);
   const cleanRevenuePlan=getPlan("sales","sales_amount"),salesPlan=getPlan("sales","sales"),averageCheckPlan=getPlan("sales","average_check");
-  const cleanRevenue=financeValue("value"),cleanRevenuePeriod=financeValue("clean_revenue_period"),contractors=financeValue("contractor_amount"),bankContractors=financeValue("contractor_bank_paid");
+  const cleanRevenue=financeValue("value"),contractors=financeValue("contractor_amount"),bankContractors=financeValue("contractor_bank_paid");
   const preplan=state.sales.preplan||{};
   const legacy=usesDealAmountRevenue();
   const sf=state.sales.sale_filter||{};
@@ -1488,14 +1491,14 @@ function renderSales(){
     ${salesTodayCard()}
 
     <div class="rnp-overall-strip">
-      ${legacy?salesSummaryMetric("Сумма продаж",financial.incoming,"money",cleanRevenuePlan,incomingRevenueCaption(),true):`${salesSummaryMetric("Общая сумма поступлений",financial.incoming,"money",0,incomingRevenueCaption(),false,"incoming")}${salesSummaryMetric("Чистая выручка с хвостом",cleanRevenue,"money",cleanRevenuePlan,cleanRevenueCaption(),true,"clean")}${salesSummaryMetric("Чистая выручка периода — без хвоста",cleanRevenuePeriod,"money",0,"Поступления минус подрядчики и возвраты текущего периода",false,"clean")}${carryoverMetric()}${commissionCorrectionMetric()}${returnsInPeriodMetric()}${salesSummaryMetric("Подрядчики",contractors,"money",0,contractorCaption(),false,"contractor")}${salesSummaryMetric("Фактические выплаты подрядчикам",bankContractors,"money",0,"Банковские списания · открыть список",false,"contractor_bank")}`}
+      ${legacy?salesSummaryMetric("Сумма продаж",financial.incoming,"money",cleanRevenuePlan,incomingRevenueCaption(),true):`${salesSummaryMetric("Поступления",financial.incoming,"money",0,incomingRevenueCaption(),false,"incoming")}${salesSummaryMetric("Чистая выручка",cleanRevenue,"money",cleanRevenuePlan,cleanRevenueCaption(),true,"clean")}${salesSummaryMetric("Подрядчики",contractors,"money",0,contractorCaption(),false,"contractor")}${salesSummaryMetric("Фактические выплаты подрядчикам",bankContractors,"money",0,"Банковские списания · открыть список",false,"contractor_bank")}`}
       ${contractorCashCarryoverMetric()}
       ${preplanSummaryMetric(preplan)}
       ${salesSummaryMetric("Продажи месяца",x.sales,"num",salesPlan)}
       ${salesSummaryMetric("Средний чек",financial.averageCheck,"money",averageCheckPlan)}
     </div>
 
-    <div class="sales-semantics-note"><strong>Финансовая логика:</strong> ${legacy?"июль и август 2026 считаются по сумме успешных сделок Bitrix (OPPORTUNITY): контура «Чистой выручки» тогда ещё не было.":"чистая выручка периода = подтверждённые поступления минус плановый резерв подрядчика и возвраты. Переходящая разница появляется только после фиксации фактического подрядчика и не переписывает прошлый месяц."}</div>
+    <div class="sales-semantics-note"><strong>Финансовая логика:</strong> ${legacy?"июль и август 2026 считаются по сумме успешных сделок Bitrix (OPPORTUNITY): контура «Чистой выручки» тогда ещё не было.":"поступления и чистая выручка не включают возвраты периода. Чистая выручка = поступления минус плановый резерв подрядчиков. Переходящий остаток подрядчиков показывается отдельной плиткой."}</div>
     ${salesOverdueSchedule()}
     ${reactivationBlock()}
     <div class="rnp-three-blocks">${RNP_GROUPS.map(rnpBlock).join("")}</div>
@@ -1505,7 +1508,7 @@ function renderSales(){
       ${salesActiveDealsCard()}
       ${panel("Стадии продаж",`<div class="scroll-x">${salesStages()}</div>`,"актуально на момент обновления")}
     </section>
-    ${panel("Поступления по сотрудникам",`${salesOperationalManagerTable()}<p class="sales-manager-note">${legacy?"* Сумма продаж — OPPORTUNITY успешно закрытых сделок Bitrix.":"* Это только подтверждённые оплаты из «Графика платежей». Сумма последней строки всегда равна карточке «Общая сумма поступлений» выше. В строке «Не распределено» остаются оплаты с ответственным вне составов менеджеров и экспертов."} Роль определяется составом команды: сотрудник из списка экспертов относится к экспертам, остальные — к отделу продаж.</p>`,legacy?"продажи по сумме сделок Bitrix":"подтверждённые оплаты по графику платежей")}
+    ${panel("Поступления по сотрудникам",`${salesOperationalManagerTable()}<p class="sales-manager-note">${legacy?"* Сумма продаж — OPPORTUNITY успешно закрытых сделок Bitrix.":"* Это только подтверждённые оплаты из «Графика платежей». Итог обоих отделов всегда равен плитке «Поступления» выше. Оплаты без ответственного учитываются в итоге отдела продаж."} Роль определяется составом команды: сотрудник из списка экспертов относится к экспертам, остальные — к отделу продаж.</p>`,legacy?"продажи по сумме сделок Bitrix":"подтверждённые оплаты по графику платежей")}
 
     <section class="rnp-secondary">
       <details class="rnp-main-details" open><summary><div><strong>Детальная разбивка по сотрудникам</strong><span>отдел продаж / эксперты → холодные / входящие / повторные → источник → период → даты</span></div></summary>${rnpManagerMatrix()}</details>
@@ -2546,7 +2549,7 @@ window.addEventListener("DOMContentLoaded",()=>{
     const b=document.createElement("span");
     b.id="buildMarker";
     b.className="build-marker";
-    b.textContent="v3.6.58";
+    b.textContent="v3.6.59";
     top.appendChild(b);
   }
 });

@@ -134,7 +134,7 @@ test("manager table renders when there are sales outside the selected team", () 
     managerIncomingRevenue: () => 100,
     managerConfirmedDealCount: () => 1,
     rnpIncomingRevenue: () => ({total:100}),
-    unallocatedIncomingRevenueRows: () => [],
+    unallocatedIncomingRevenueRows: () => [{deal_id:"unassigned-1", bank_confirmed: 790, manual_confirmed: 0}],
     esc: x => x,
     tdLink: x => String(x),
     fmt: x => String(x),
@@ -142,7 +142,10 @@ test("manager table renders when there are sales outside the selected team", () 
   };
   vm.createContext(context);
   vm.runInContext(`${managerTableMatch[0]};globalThis.salesOperationalManagerTable=salesOperationalManagerTable;`, context);
-  assert.doesNotThrow(() => context.salesOperationalManagerTable());
+  const markup = context.salesOperationalManagerTable();
+  assert.match(markup, /Оплаты без ответственного/);
+  assert.ok(markup.indexOf("Отдел продаж") < markup.indexOf("Оплаты без ответственного"));
+  assert.ok(markup.indexOf("Оплаты без ответственного") < markup.indexOf("Отдел продаж — итого"));
 });
 
 test("sales breakdown keeps only eligible managers and experts when finance is unavailable", () => {
