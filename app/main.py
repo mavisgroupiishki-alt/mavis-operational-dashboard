@@ -90,7 +90,9 @@ clean_revenue_cache = {}
 clean_revenue_cache_time = {}
 clean_revenue_tasks = {}
 clean_revenue_failures = {}
-CLEAN_REVENUE_CALCULATION_VERSION = "returns-period-v6"
+# v7 refreshes the persisted ledger enrichment after dismissed Bitrix users
+# started being resolved by their real names.
+CLEAN_REVENUE_CALCULATION_VERSION = "returns-period-v7"
 telegram_bi_capture_lock = asyncio.Lock()
 telegram_report_scheduler_task = None
 logger = logging.getLogger(__name__)
