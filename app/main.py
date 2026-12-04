@@ -4290,6 +4290,8 @@ async def save_actual_contractor_fact(body: ActualContractorFactBody):
         raise HTTPException(400, "Укажите номер сделки отдела продаж")
     if payload["productionDealId"] and not payload["productionDealId"].isdigit():
         raise HTTPException(400, "Номер сделки производства должен состоять из цифр")
+    if not payload["contractor"]:
+        raise HTTPException(400, "Выберите фактического подрядчика")
     return await submit_actual_contractor_fact(payload)
 
 @app.post('/api/team')

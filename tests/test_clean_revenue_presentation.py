@@ -7,6 +7,22 @@ from app import main
 
 
 class CleanRevenuePresentationTests(unittest.TestCase):
+    def test_actual_contractor_requires_an_explicit_choice(self):
+        with open("app/static/index.html", encoding="utf-8") as page:
+            html = page.read()
+        with open("app/static/app.js", encoding="utf-8") as script:
+            js = script.read()
+
+        self.assertIn('<option value="" selected disabled>Выберите подрядчика</option>', html)
+        self.assertIn('$("#actualContractor").value=""', js)
+        self.assertIn('!payload.contractor', js)
+
+        with self.assertRaises(main.HTTPException) as raised:
+            asyncio.run(main.save_actual_contractor_fact(main.ActualContractorFactBody(
+                salesDealId="42", contractor="  ", actualAmount=500,
+            )))
+        self.assertEqual(raised.exception.status_code, 400)
+
     def test_dashboard_forwards_manual_contractor_fact_to_payment_ledger(self):
         response = MagicMock(status_code=200)
         response.json.return_value = {"ok": True, "factId": "15", "carryoverDelta": 700}

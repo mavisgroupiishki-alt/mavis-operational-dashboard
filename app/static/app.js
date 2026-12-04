@@ -312,7 +312,7 @@ function updateActualContractorFields(){
 function openActualContractorDialog(){
   $("#drillDialog")?.close();
   $("#actualSalesDealId").value="";$("#actualProductionDealId").value="";
-  $("#actualContractor").value="ВИАЛМИ";$("#actualOtherContractor").value="";
+  $("#actualContractor").value="";$("#actualOtherContractor").value="";
   $("#actualContractorAmount").value="";$("#actualContractorDate").value=todayIso();$("#actualContractorReason").value="";
   updateActualContractorFields();$("#actualContractorDialog").showModal();
 }
@@ -322,7 +322,7 @@ async function saveActualContractor(){
     contractor:$("#actualContractor").value,otherContractor:$("#actualOtherContractor").value.trim(),
     actualAmount:Number($("#actualContractorAmount").value),factDate:$("#actualContractorDate").value,reason:$("#actualContractorReason").value.trim()
   };
-  if(!payload.salesDealId||!payload.factDate||!Number.isFinite(payload.actualAmount)){alert("Заполните номер сделки, сумму и дату факта.");return}
+  if(!payload.salesDealId||!payload.contractor||!payload.factDate||!Number.isFinite(payload.actualAmount)){alert("Выберите подрядчика и заполните номер сделки, сумму и дату факта.");return}
   if(payload.contractor!=="Своими силами"&&payload.actualAmount<=0){alert("Для подрядчика укажите сумму больше 0.");return}
   if(payload.contractor==="Другой"&&!payload.otherContractor){alert("Укажите название подрядчика.");return}
   button.disabled=true;button.textContent="Сохраняю…";
