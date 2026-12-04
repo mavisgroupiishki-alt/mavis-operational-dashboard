@@ -217,11 +217,13 @@ class BitrixClient:
     async def meta(self,force=False):
         if self._meta and not force and time.monotonic()-self._meta_at<600:return self._meta
         active_users,inactive_users,statuses,df,lf=await asyncio.gather(
-            self.list_all("user.get",{"FILTER":{"ACTIVE":True}}),
+            # Bitrix REST expects Y/N here. Python booleans are encoded as
+            # True/False and silently omit most dismissed employees.
+            self.list_all("user.get",{"FILTER":{"ACTIVE":"Y"}}),
             # Historical production reports must keep the names of employees
             # who have since been dismissed.  Restricting the directory to
             # active people made those records impossible to add or display.
-            self.list_all("user.get",{"FILTER":{"ACTIVE":False}}),
+            self.list_all("user.get",{"FILTER":{"ACTIVE":"N"}}),
             self.list_all("crm.status.list",{"order":{"SORT":"ASC"}}),
             self.call("crm.deal.fields"),
             self.call("crm.lead.fields"))

@@ -27,7 +27,8 @@ class BitrixNpsTaskFetchTests(unittest.TestCase):
                 {"id": "1", "name": "Активный Эксперт", "active": True},
                 {"id": "2", "name": "Иоланта Кананович", "active": False},
             ])
-            self.assertEqual(client.list_all.await_args_list[1].args[1]["FILTER"], {"ACTIVE": False})
+            self.assertEqual(client.list_all.await_args_list[0].args[1]["FILTER"], {"ACTIVE": "Y"})
+            self.assertEqual(client.list_all.await_args_list[1].args[1]["FILTER"], {"ACTIVE": "N"})
 
         asyncio.run(check())
 
