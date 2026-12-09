@@ -69,6 +69,9 @@ let planDialogPlans={};
 let planDialogRequestId=0;
 let actsExpertsData=null;
 let actsExpertsLoading=false;
+let actsScanRequestData=null;
+let actsScanResponsibleIds=new Set();
+let actsScanResponsibles=[];
 let reactivationData=null;
 let reactivationLoading=false;
 let reactivationRetryTimer=null;
@@ -1685,7 +1688,8 @@ function actsExpertsPanel(){
   const crmMismatchList=(rows)=>rows?.length?`<ol class="acts-pending-list">${rows.map(task=>`<li><a href="${attr(task.url)}" target="_blank" rel="noopener noreferrer">${esc(task.title)}</a><span>Дата завершения сделки: ${esc(task.deal_close_date||'не указана')}</span></li>`).join("")}</ol>`:"";
   const cards=(report.experts||[]).map(expert=>`<article class="acts-expert-card"><div class="acts-expert-title">${esc(expert.name)}</div><div class="acts-expert-counts"><div><span>Всего актов</span><strong>${fmt(expert.total)}</strong></div><div><span>Есть скан</span><strong>${fmt(expert.scan)}</strong></div><div><span>Есть оригинал</span><strong>${fmt(expert.archive)}</strong></div><div><span>Нет подтверждения</span><strong>${fmt(expert.no_confirmation)}</strong></div></div><details><summary>Скан есть: ${fmt(expert.scan)}</summary>${taskList(expert.scan_tasks,"Сканов в этом месяце нет.")}</details><details><summary>В архиве: ${fmt(expert.archive)}</summary>${taskList(expert.archive_tasks,"Оригиналов в архиве пока нет.")}</details><details><summary>Нет подтверждения: ${fmt(expert.no_confirmation)}</summary>${taskList(expert.pending,"Все задачи подтверждены.")}</details>${expert.crm_mismatch_count?`<details class="acts-crm-mismatch"><summary>Исключено CRM-сверкой: ${fmt(expert.crm_mismatch_count)}</summary>${crmMismatchList(expert.crm_mismatch)}</details>`:''}</article>`).join("");
   const crmCheck=report.crm_check||{},crmNote=crmCheck.status==='online'?`CRM-сверка: ${fmt(crmCheck.found_count||0)} из ${fmt(crmCheck.linked_count||0)} связанных сделок найдены.`:crmCheck.status==='unavailable'?'CRM-сверка временно недоступна: задачи пока показаны по дате создания.':crmCheck.status==='not_linked'?'Связанных CRM-сделок в задачах не найдено.':'';
-  return `<details class="acts-experts-panel" open><summary class="acts-experts-summary"><div class="panel-head"><div><div class="eyebrow">АКТЫ СЧЕТА</div><h3>Отчёт по экспертам</h3><p class="muted">Постановщик задачи · создание за ${esc(month)}. Задачи, где дата завершения связанной сделки относится к другому месяцу, исключены из итогов и показаны отдельно.</p></div><div class="acts-head-meta"><div class="acts-live-status"><span>●</span> Bitrix online${refreshed?` · ${esc(refreshed)}`:""}</div><button type="button" class="acts-panel-toggle" data-acts-experts-toggle="1" aria-expanded="true">Свернуть отчёт</button></div></div></summary><p class="acts-crm-note">${esc(crmNote)}</p><div class="acts-experts-grid">${cards}</div></details>`;
+  const campaignAction=marketerAccess()?"":`<button type="button" class="btn soft-action acts-scan-action" data-acts-scan-open="1">Запросить сканы актов</button>`;
+  return `<details class="acts-experts-panel" open><summary class="acts-experts-summary"><div class="panel-head"><div><div class="eyebrow">АКТЫ СЧЕТА</div><h3>Отчёт по экспертам</h3><p class="muted">Постановщик задачи · создание за ${esc(month)}. Задачи, где дата завершения связанной сделки относится к другому месяцу, исключены из итогов и показаны отдельно.</p></div><div class="acts-head-meta"><div class="acts-live-status"><span>●</span> Bitrix online${refreshed?` · ${esc(refreshed)}`:""}</div>${campaignAction}<button type="button" class="acts-panel-toggle" data-acts-experts-toggle="1" aria-expanded="true">Свернуть отчёт</button></div></div></summary><p class="acts-crm-note">${esc(crmNote)}</p><div class="acts-experts-grid">${cards}</div></details>`;
 }
 async function loadActsExperts(force=false){
   const month=actsExpertsMonth();
@@ -1697,6 +1701,63 @@ async function loadActsExperts(force=false){
     const report=await response.json();
     if(report?.ok){actsExpertsData=report;if(["experts","department-experts"].includes(requestedView()))renderExperts();}
   }catch(error){console.warn("Acts experts report is unavailable",error)}finally{actsExpertsLoading=false}
+}
+
+function actsScanDialog(){
+  let dialog=$("#actsScanRequestDialog");
+  if(dialog)return dialog;
+  dialog=document.createElement("dialog");dialog.id="actsScanRequestDialog";dialog.className="acts-scan-dialog";
+  document.body.appendChild(dialog);
+  dialog.addEventListener("click",event=>{if(event.target===dialog)dialog.close()});
+  return dialog;
+}
+function actsScanRows(rows,kind){
+  if(!rows?.length)return `<p class="muted">${kind==='ready'?'Нет задач для отправки.':'Нет задач.'}</p>`;
+  return `<ol class="acts-scan-list">${rows.map(row=>`<li><div><a href="${attr(row.url||'#')}" target="_blank" rel="noopener noreferrer">${esc(row.title||`Задача ${row.id}`)}</a><span>${esc(row.responsible||'')} · ${esc(row.stage||'')}</span></div><div class="acts-scan-row-meta">${kind==='ready'?`${esc(row.email||'')} · ${esc(row.file||'')}`:esc(row.reason||'')}</div></li>`).join("")}</ol>`;
+}
+function renderActsScanDialog(message=""){
+  const dialog=actsScanDialog(),data=actsScanRequestData,month=actsExpertsMonth();
+  const selected=data?.selected||[...actsScanResponsibleIds];
+  const people=(data?.responsibles||actsScanResponsibles).map(person=>`<label class="acts-scan-person"><input type="checkbox" data-acts-scan-person="${attr(person.id)}" ${selected.includes(person.id)?"checked":""}> <span>${esc(person.name)}</span></label>`).join("")||'<p class="muted">Загружаю ответственных задач…</p>';
+  const ready=data?.ready||[],blocked=data?.blocked||[],excluded=data?.excluded||[];
+  const senderWarning=data&&data.sending_available===false?`<div class="acts-scan-warning">${esc(data.sending_reason||"Отправитель на сервере не настроен.")}</div>`:"";
+  const resultMessage=message?`<div class="acts-scan-result">${esc(message)}</div>`:"";
+  const preview=data&&selected.length?`<section class="acts-scan-preview"><div class="acts-scan-preview-head"><strong>Предпросмотр</strong><span>Готово: ${fmt(ready.length)} · Заблокировано: ${fmt(blocked.length)} · Исключено: ${fmt(excluded.length)}</span></div>${senderWarning}<details open><summary>Будут отправлены (${fmt(ready.length)})</summary>${actsScanRows(ready,"ready")}</details><details><summary>Заблокировано (${fmt(blocked.length)})</summary>${actsScanRows(blocked,"blocked")}</details><details><summary>Исключено по стадии (${fmt(excluded.length)})</summary>${actsScanRows(excluded,"excluded")}</details><details><summary>Текст письма</summary><div class="acts-scan-letter"><strong>${esc(data.subject||"")}</strong><p>${esc(data.body||"").replace(/\n/g,"<br>")}</p></div></details></section>`:`<p class="muted">Выберите ответственных и нажмите «Проверить задачи». Письма на этом шаге не отправляются.</p>`;
+  dialog.innerHTML=`<div class="modal-card acts-scan-modal"><div class="modal-head"><div><div class="eyebrow">АКТЫ СЧЕТА · РАССЫЛКА</div><h2>Запросить сканы актов</h2><div class="muted">Задачи, созданные в ${esc(month)}. До запуска будут проверены стадия, CRM-почта и вложение из задачи.</div></div><button class="icon" type="button" data-acts-scan-close="1" aria-label="Закрыть">×</button></div>${resultMessage}<section><div class="acts-scan-section-title">Ответственные задач</div><div class="acts-scan-people">${people}</div></section><div class="acts-scan-actions"><button type="button" class="btn ghost" data-acts-scan-preview="1">Проверить задачи</button><button type="button" class="btn primary" data-acts-scan-send="1" ${!ready.length||data?.sending_available===false?"disabled":""}>Отправить ${ready.length?fmt(ready.length):""} писем</button></div>${preview}</div>`;
+  dialog.querySelector("[data-acts-scan-close]")?.addEventListener("click",()=>dialog.close());
+  dialog.querySelector("[data-acts-scan-preview]")?.addEventListener("click",()=>void loadActsScanPreview());
+  dialog.querySelector("[data-acts-scan-send]")?.addEventListener("click",()=>void sendActsScanRequests());
+  dialog.querySelectorAll("[data-acts-scan-person]").forEach(input=>input.addEventListener("change",()=>{actsScanResponsibleIds=new Set([...dialog.querySelectorAll("[data-acts-scan-person]:checked")].map(item=>item.dataset.actsScanPerson));actsScanRequestData=null;renderActsScanDialog()}));
+}
+async function loadActsScanPreview(){
+  const dialog=actsScanDialog(),month=actsExpertsMonth(),ids=[...actsScanResponsibleIds];
+  if(!ids.length){renderActsScanDialog("Выберите хотя бы одного ответственного.");return}
+  renderActsScanDialog("Проверяю задачи, CRM-почты и вложения…");
+  try{
+    const response=await fetch(`/api/acts-scan-request/preview?month=${encodeURIComponent(month)}&responsible_ids=${encodeURIComponent(ids.join(","))}`,{cache:"no-store"});
+    const payload=await response.json().catch(()=>({}));
+    if(!response.ok||!payload.ok)throw new Error(payload.detail||"Не удалось подготовить предпросмотр.");
+    actsScanRequestData=payload;actsScanResponsibles=payload.responsibles||actsScanResponsibles;actsScanResponsibleIds=new Set(payload.selected||ids);renderActsScanDialog();
+  }catch(error){renderActsScanDialog(error.message||"Не удалось подготовить предпросмотр.")}
+}
+async function openActsScanRequest(){
+  actsScanRequestData=null;actsScanResponsibles=[];actsScanResponsibleIds=new Set();const dialog=actsScanDialog();renderActsScanDialog();dialog.showModal();
+  try{
+    const response=await fetch(`/api/acts-scan-request/preview?month=${encodeURIComponent(actsExpertsMonth())}`,{cache:"no-store"});
+    const payload=await response.json().catch(()=>({}));if(!response.ok||!payload.ok)throw new Error(payload.detail||"Не удалось загрузить ответственных.");
+    actsScanRequestData=payload;actsScanResponsibles=payload.responsibles||[];renderActsScanDialog();
+  }catch(error){renderActsScanDialog(error.message||"Не удалось загрузить ответственных.")}
+}
+async function sendActsScanRequests(){
+  const data=actsScanRequestData,ready=data?.ready||[];
+  if(!ready.length)return;
+  if(!window.confirm(`Отправить ${ready.length} писем только по строкам предпросмотра? Каждая задача будет повторно проверена перед отправкой.`))return;
+  renderActsScanDialog("Отправляю письма по одному и фиксирую результат…");
+  try{
+    const response=await fetch("/api/acts-scan-request/send",{method:"POST",headers:{"Content-Type":"application/json","x-mavis-action":"send-acts-scan-request"},body:JSON.stringify({month:data.month,responsible_ids:[...actsScanResponsibleIds],task_ids:ready.map(row=>row.id),confirmed:true})});
+    const payload=await response.json().catch(()=>({}));if(!response.ok||!payload.ok)throw new Error(payload.detail||"Рассылка не запущена.");
+    const blocked=(payload.results||[]).filter(row=>row.status!=="sent").length;actsScanRequestData=null;renderActsScanDialog(`Отправлено: ${payload.sent||0}. Не отправлено или остановлено: ${blocked}. Обновите предпросмотр для актуального списка.`);
+  }catch(error){renderActsScanDialog(error.message||"Рассылка не выполнена.")}
 }
 
 function reasonTable(rows=state.production.dormant.reasons,metric="dormant_count"){return `<table><thead><tr><th>Причина зависания</th><th class="num">Кол-во</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.name)}</td><td class="num">${tdLink(r.count,"production",metric,"num",{reason:r.name})}</td></tr>`).join("")||"<tr><td colspan='2' class='empty'>Причины пока не заполнены</td></tr>"}</tbody></table>`}
@@ -2386,6 +2447,7 @@ function init(){
     const openTeam=e.target.closest('[data-open-team]');if(openTeam){e.stopPropagation();openTeamDialog(openTeam.dataset.openTeam||'expert',openTeam.dataset.teamFormer==='1');return}
     const manageTeam=e.target.closest('[data-manage-team]');if(manageTeam){e.stopPropagation();openTeamDialog(manageTeam.dataset.manageTeam||'expert',false,true);return}
     const teamVisibility=e.target.closest('[data-team-visibility]');if(teamVisibility){e.stopPropagation();void setTeamVisibility(teamVisibility.dataset.role,teamVisibility.dataset.name,teamVisibility.dataset.hidden==='1');return}
+    if(e.target.closest('[data-acts-scan-open]')){e.preventDefault();e.stopPropagation();void openActsScanRequest();return}
     const actsToggle=e.target.closest('[data-acts-experts-toggle]');if(actsToggle){e.preventDefault();e.stopPropagation();const panel=actsToggle.closest('.acts-experts-panel');if(!panel)return;panel.open=!panel.open;actsToggle.textContent=panel.open?'Свернуть отчёт':'Развернуть отчёт';actsToggle.setAttribute('aria-expanded',String(panel.open));return}
     if(e.target.closest('[data-production-week-plans]')){e.preventDefault();e.stopPropagation();openPlanDialog("production","week","0");return}
     if(e.target.closest('[data-production-product-plans]')){e.preventDefault();e.stopPropagation();openPlanDialog("production","product");return}
@@ -2549,7 +2611,7 @@ window.addEventListener("DOMContentLoaded",()=>{
     const b=document.createElement("span");
     b.id="buildMarker";
     b.className="build-marker";
-    b.textContent="v3.6.60";
+    b.textContent="v3.6.61";
     top.appendChild(b);
   }
 });

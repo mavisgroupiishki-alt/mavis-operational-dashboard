@@ -43,6 +43,7 @@ from .daily_sales import (
     should_rebuild_empty_archive,
 )
 from .production_date_confirmation import register as register_production_date_confirmation
+from .acts_scan_requests import register as register_acts_scan_requests
 from .personal_workspace import _comment_follow_up_date, build_personal_workday
 from .sales_team import SALES_BI_MANAGERS
 from .cabinet_ui import cabinet_html
@@ -2732,6 +2733,7 @@ async def cabinet(request: Request):
     return HTMLResponse(cabinet_html())
 
 register_production_date_confirmation(app, client, storage, require_bitrix_identity, require_full_access)
+register_acts_scan_requests(app, client, storage, require_full_access, request_bitrix_identity)
 
 
 @app.get('/cabinet/production-date')

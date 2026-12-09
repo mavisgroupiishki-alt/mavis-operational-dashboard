@@ -38,6 +38,9 @@ class Settings:
     aiai_context_model: str = os.getenv("AIAI_CONTEXT_MODEL", "gpt-4o-mini").strip()
     assistant_chat_url: str = os.getenv("ASSISTANT_CHAT_URL", "https://mavis-bitrix-expert-assistant.onrender.com").strip()
     dashboard_chat_token: str = os.getenv("DASHBOARD_CHAT_TOKEN", "").strip()
+    # Sender is kept server-side.  A blank value intentionally makes the
+    # acts campaign preview-only instead of sending from an unverified mailbox.
+    acts_scan_email_from: str = os.getenv("ACTS_SCAN_EMAIL_FROM", "").strip()
     bitrix_bi_login: str = os.getenv("BITRIX_BI_LOGIN", "").strip()
     bitrix_bi_password: str = os.getenv("BITRIX_BI_PASSWORD", "").strip()
     bitrix_bi_report_url: str = os.getenv(

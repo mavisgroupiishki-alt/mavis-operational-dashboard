@@ -70,6 +70,8 @@ class BitrixNpsTaskFetchTests(unittest.TestCase):
             self.assertEqual(rows, [{"ID": "1", "GROUP_ID": "36", "UF_CRM_TASK": "D_900"}])
             self.assertIn("UF_CRM_TASK_DEAL", params["select"])
             self.assertIn("UF_CRM_TASK", params["select"])
+            self.assertIn("RESPONSIBLE_ID", params["select"])
+            self.assertIn("UF_TASK_WEBDAV_FILES", params["select"])
 
         asyncio.run(check())
 
