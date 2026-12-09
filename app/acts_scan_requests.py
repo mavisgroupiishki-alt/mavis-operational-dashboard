@@ -11,6 +11,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
+import httpx
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
@@ -240,7 +241,7 @@ class ScanRequestService:
     async def load_fresh_task(self, task_identifier: str) -> dict[str, Any]:
         payload = await self.client.call("tasks.task.get", {
             "taskId": int(task_identifier),
-            "select": ["*", "UF_CRM_TASK", "UF_CRM_TASK_DEAL", "UF_TASK_WEBDAV_FILES"],
+            "select": ["*", "CHAT_ID", "UF_CRM_TASK", "UF_CRM_TASK_DEAL", "UF_TASK_WEBDAV_FILES"],
         })
         task = task_from_payload(payload)
         if not task:
@@ -264,10 +265,38 @@ class ScanRequestService:
             return "already-pending"
         return "ready"
 
+    async def resolve_chat_files(self, task: Mapping[str, Any]) -> tuple[list[dict[str, str]], str]:
+        """Get files posted in the new Bitrix task chat through its IM-enabled service.
+
+        The dashboard webhook deliberately has only CRM/task scopes.  New task-card
+        files live in the IM chat and are invisible to that webhook, so use the
+        narrowly scoped bridge rather than guessing from the task title.
+        """
+        if not settings.acts_task_files_bridge_url or not settings.acts_task_files_bridge_token:
+            return [], ""
+        ident = task_id(task)
+        if not ident:
+            return [], ""
+        try:
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as session:
+                response = await session.post(
+                    f"{settings.acts_task_files_bridge_url}/api/internal/acts-task-files",
+                    headers={"X-Mavis-Acts-Bridge": settings.acts_task_files_bridge_token},
+                    json={"task_id": int(ident)},
+                )
+            response.raise_for_status()
+            payload = response.json()
+            rows = payload.get("files") if isinstance(payload, Mapping) else []
+            files = [
+                {"id": str(row.get("id") or "").strip(), "name": clean(row.get("name"))}
+                for row in rows if isinstance(row, Mapping) and str(row.get("id") or "").strip().isdigit()
+            ]
+            return files, ""
+        except (httpx.HTTPError, TypeError, ValueError) as exc:
+            return [], f"Не удалось получить файлы из чата задачи: {clean(exc) or 'сервис недоступен'}."
+
     async def resolve_attachment(self, task: Mapping[str, Any]) -> tuple[dict[str, str] | None, str]:
         attached = extract_attachment_ids(task_value(task, "UF_TASK_WEBDAV_FILES", "ufTaskWebdavFiles"))
-        if not attached:
-            return None, "В задаче нет прикреплённого файла акта."
 
         async def one(attached_id: str) -> dict[str, str] | None:
             try:
@@ -282,6 +311,11 @@ class ScanRequestService:
                 return None
 
         files = [row for row in await asyncio.gather(*(one(value) for value in attached)) if row]
+        if not files:
+            chat_files, chat_error = await self.resolve_chat_files(task)
+            if chat_error:
+                return None, chat_error
+            files = chat_files
         return select_attachment(files, title(task))
 
     async def resolve_recipient(self, deal_id: str) -> tuple[dict[str, Any] | None, str]:

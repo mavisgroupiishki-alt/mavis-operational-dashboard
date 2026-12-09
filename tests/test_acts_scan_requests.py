@@ -159,6 +159,22 @@ class ActsScanRequestRulesTests(unittest.TestCase):
 
         asyncio.run(check())
 
+    def test_uses_chat_bridge_when_task_has_no_classic_attachment(self):
+        class Client:
+            portal = "https://example.bitrix24.by"
+
+        async def check():
+            service = ScanRequestService(Client(), object())
+            with patch("app.acts_scan_requests.settings", SimpleNamespace(
+                acts_task_files_bridge_url="https://bridge.example",
+                acts_task_files_bridge_token="secret",
+            )), patch.object(service, "resolve_chat_files", return_value=([{"id": "901", "name": "Акт 200.pdf"}], "")):
+                file, reason = await service.resolve_attachment({"ID": "77", "TITLE": "Акт 200"})
+            self.assertEqual(file, {"id": "901", "name": "Акт 200.pdf"})
+            self.assertEqual(reason, "")
+
+        asyncio.run(check())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,11 @@ class Settings:
     # Sender is kept server-side.  A blank value intentionally makes the
     # acts campaign preview-only instead of sending from an unverified mailbox.
     acts_scan_email_from: str = os.getenv("ACTS_SCAN_EMAIL_FROM", "").strip()
+    # The expert assistant has the Bitrix IM permission required to read files
+    # posted into the new task-chat UI.  The dashboard calls only its small,
+    # authenticated file resolver; it never exposes either credential.
+    acts_task_files_bridge_url: str = os.getenv("ACTS_TASK_FILES_BRIDGE_URL", "").strip().rstrip("/")
+    acts_task_files_bridge_token: str = os.getenv("ACTS_TASK_FILES_BRIDGE_TOKEN", "").strip()
     bitrix_bi_login: str = os.getenv("BITRIX_BI_LOGIN", "").strip()
     bitrix_bi_password: str = os.getenv("BITRIX_BI_PASSWORD", "").strip()
     bitrix_bi_report_url: str = os.getenv(
