@@ -1,5 +1,5 @@
-const CACHE_NAME="mavis-operational-v3.6.63";
-const SHELL=["/","/static/styles.css?v=3.6.63","/static/app.js?v=3.6.63","/static/icon.svg","/manifest.webmanifest"];
+const CACHE_NAME="mavis-operational-v3.6.64";
+const SHELL=["/","/static/styles.css?v=3.6.64","/static/app.js?v=3.6.64","/static/icon.svg","/manifest.webmanifest"];
 const SNAPSHOT_PATHS=["/api/snapshot","/api/marketing","/api/crm-audit"];
 
 async function putIfSuccessful(cache,request,response){

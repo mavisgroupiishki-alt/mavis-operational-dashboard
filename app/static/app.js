@@ -72,6 +72,8 @@ let actsExpertsLoading=false;
 let actsScanRequestData=null;
 let actsScanCreatorIds=new Set();
 let actsScanCreators=[];
+let actsScanBody="";
+let actsScanBodyEdited=false;
 let reactivationData=null;
 let reactivationLoading=false;
 let reactivationRetryTimer=null;
@@ -1718,15 +1720,18 @@ function actsScanRows(rows,kind){
 function renderActsScanDialog(message=""){
   const dialog=actsScanDialog(),data=actsScanRequestData,month=actsExpertsMonth();
   const selected=data?.selected||[...actsScanCreatorIds];
+  const mailBody=actsScanBodyEdited?actsScanBody:(data?.body||actsScanBody);
   const people=(data?.creators||actsScanCreators).map(person=>`<label class="acts-scan-person" data-acts-scan-creator-row="${attr(String(person.name||'').toLocaleLowerCase('ru'))}"><input type="checkbox" data-acts-scan-creator="${attr(person.id)}" ${selected.includes(person.id)?"checked":""}> <span>${esc(person.name)}</span></label>`).join("")||'<p class="muted">Загружаю сотрудников Bitrix…</p>';
   const ready=data?.ready||[],blocked=data?.blocked||[],excluded=data?.excluded||[];
   const senderWarning=data&&data.sending_available===false?`<div class="acts-scan-warning">${esc(data.sending_reason||"Отправитель на сервере не настроен.")}</div>`:"";
   const resultMessage=message?`<div class="acts-scan-result">${esc(message)}</div>`:"";
-  const preview=data&&selected.length?`<section class="acts-scan-preview"><div class="acts-scan-preview-head"><strong>Предпросмотр</strong><span>Готово: ${fmt(ready.length)} · Заблокировано: ${fmt(blocked.length)} · Исключено: ${fmt(excluded.length)}</span></div>${senderWarning}<details open><summary>Будут отправлены (${fmt(ready.length)})</summary>${actsScanRows(ready,"ready")}</details><details><summary>Заблокировано (${fmt(blocked.length)})</summary>${actsScanRows(blocked,"blocked")}</details><details><summary>Исключено по стадии (${fmt(excluded.length)})</summary>${actsScanRows(excluded,"excluded")}</details><details><summary>Текст письма</summary><div class="acts-scan-letter"><strong>${esc(data.subject||"")}</strong><p>${esc(data.body||"").replace(/\n/g,"<br>")}</p></div></details></section>`:`<p class="muted">Выберите постановщиков и нажмите «Проверить задачи». Письма на этом шаге не отправляются.</p>`;
+  const letterEditor=data?`<details class="acts-scan-letter-editor" ${selected.length?"":"open"}><summary>Текст письма</summary><div class="acts-scan-letter"><strong>${esc(data.subject||"")}</strong><textarea data-acts-scan-body="1" rows="7" maxlength="4000" aria-label="Текст письма">${esc(mailBody)}</textarea><small>Текст можно отредактировать перед отправкой. Он будет применён только к этой рассылке.</small></div></details>`:"";
+  const preview=data&&selected.length?`<section class="acts-scan-preview"><div class="acts-scan-preview-head"><strong>Предпросмотр</strong><span>Готово: ${fmt(ready.length)} · Заблокировано: ${fmt(blocked.length)} · Исключено: ${fmt(excluded.length)}</span></div>${senderWarning}<details open><summary>Будут отправлены (${fmt(ready.length)})</summary>${actsScanRows(ready,"ready")}</details><details><summary>Заблокировано (${fmt(blocked.length)})</summary>${actsScanRows(blocked,"blocked")}</details><details><summary>Исключено по стадии (${fmt(excluded.length)})</summary>${actsScanRows(excluded,"excluded")}</details>${letterEditor}</section>`:`<p class="muted">Выберите постановщиков и нажмите «Проверить задачи». Письма на этом шаге не отправляются.</p>${letterEditor}`;
   dialog.innerHTML=`<div class="modal-card acts-scan-modal"><div class="modal-head"><div><div class="eyebrow">АКТЫ СЧЕТА · РАССЫЛКА</div><h2>Запросить сканы актов</h2><div class="muted">Задачи, созданные в ${esc(month)}. До запуска будут проверены стадия, CRM-почта и вложение из задачи.</div></div><button class="icon" type="button" data-acts-scan-close="1" aria-label="Закрыть">×</button></div>${resultMessage}<section><div class="acts-scan-section-title">Постановщики задач</div><input class="acts-scan-search" type="search" data-acts-scan-creator-search="1" placeholder="Найти сотрудника Bitrix" aria-label="Найти постановщика"><div class="acts-scan-people">${people}</div></section><div class="acts-scan-actions"><button type="button" class="btn ghost" data-acts-scan-preview="1">Проверить задачи</button><button type="button" class="btn primary" data-acts-scan-send="1" ${!ready.length||data?.sending_available===false?"disabled":""}>Отправить ${ready.length?fmt(ready.length):""} писем</button></div>${preview}</div>`;
   dialog.querySelector("[data-acts-scan-close]")?.addEventListener("click",()=>dialog.close());
   dialog.querySelector("[data-acts-scan-preview]")?.addEventListener("click",()=>void loadActsScanPreview());
   dialog.querySelector("[data-acts-scan-send]")?.addEventListener("click",()=>void sendActsScanRequests());
+  dialog.querySelector("[data-acts-scan-body]")?.addEventListener("input",event=>{actsScanBody=String(event.target.value||"");actsScanBodyEdited=true});
   dialog.querySelector("[data-acts-scan-creator-search]")?.addEventListener("input",event=>{const query=String(event.target.value||"").trim().toLocaleLowerCase("ru");dialog.querySelectorAll("[data-acts-scan-creator-row]").forEach(row=>{row.hidden=!!query&&!row.dataset.actsScanCreatorRow.includes(query)})});
   dialog.querySelectorAll("[data-acts-scan-creator]").forEach(input=>input.addEventListener("change",()=>{actsScanCreatorIds=new Set([...dialog.querySelectorAll("[data-acts-scan-creator]:checked")].map(item=>item.dataset.actsScanCreator));actsScanRequestData=null;renderActsScanDialog()}));
 }
@@ -1738,24 +1743,25 @@ async function loadActsScanPreview(){
     const response=await fetch(`/api/acts-scan-request/preview?month=${encodeURIComponent(month)}&creator_ids=${encodeURIComponent(ids.join(","))}`,{cache:"no-store"});
     const payload=await response.json().catch(()=>({}));
     if(!response.ok||!payload.ok)throw new Error(payload.detail||"Не удалось подготовить предпросмотр.");
-    actsScanRequestData=payload;actsScanCreators=payload.creators||actsScanCreators;actsScanCreatorIds=new Set(payload.selected||ids);renderActsScanDialog();
+    actsScanRequestData=payload;actsScanCreators=payload.creators||actsScanCreators;if(!actsScanBodyEdited)actsScanBody=payload.body||"";actsScanCreatorIds=new Set(payload.selected||ids);renderActsScanDialog();
   }catch(error){renderActsScanDialog(error.message||"Не удалось подготовить предпросмотр.")}
 }
 async function openActsScanRequest(){
-  actsScanRequestData=null;actsScanCreators=[];actsScanCreatorIds=new Set();const dialog=actsScanDialog();renderActsScanDialog();dialog.showModal();
+  actsScanRequestData=null;actsScanCreators=[];actsScanCreatorIds=new Set();actsScanBody="";actsScanBodyEdited=false;const dialog=actsScanDialog();renderActsScanDialog();dialog.showModal();
   try{
     const response=await fetch(`/api/acts-scan-request/preview?month=${encodeURIComponent(actsExpertsMonth())}`,{cache:"no-store"});
     const payload=await response.json().catch(()=>({}));if(!response.ok||!payload.ok)throw new Error(payload.detail||"Не удалось загрузить сотрудников Bitrix.");
-    actsScanRequestData=payload;actsScanCreators=payload.creators||[];renderActsScanDialog();
+    actsScanRequestData=payload;actsScanCreators=payload.creators||[];actsScanBody=payload.body||"";renderActsScanDialog();
   }catch(error){renderActsScanDialog(error.message||"Не удалось загрузить сотрудников Bitrix.")}
 }
 async function sendActsScanRequests(){
   const data=actsScanRequestData,ready=data?.ready||[];
   if(!ready.length)return;
+  if(!actsScanBody.trim()){renderActsScanDialog("Введите текст письма перед отправкой.");return}
   if(!window.confirm(`Отправить ${ready.length} писем только по строкам предпросмотра? Каждая задача будет повторно проверена перед отправкой.`))return;
   renderActsScanDialog("Отправляю письма по одному и фиксирую результат…");
   try{
-    const response=await fetch("/api/acts-scan-request/send",{method:"POST",headers:{"Content-Type":"application/json","x-mavis-action":"send-acts-scan-request"},body:JSON.stringify({month:data.month,creator_ids:[...actsScanCreatorIds],task_ids:ready.map(row=>row.id),confirmed:true})});
+    const response=await fetch("/api/acts-scan-request/send",{method:"POST",headers:{"Content-Type":"application/json","x-mavis-action":"send-acts-scan-request"},body:JSON.stringify({month:data.month,creator_ids:[...actsScanCreatorIds],task_ids:ready.map(row=>row.id),body:actsScanBody.trim(),confirmed:true})});
     const payload=await response.json().catch(()=>({}));if(!response.ok||!payload.ok)throw new Error(payload.detail||"Рассылка не запущена.");
     const blocked=(payload.results||[]).filter(row=>row.status!=="sent").length;actsScanRequestData=null;renderActsScanDialog(`Отправлено: ${payload.sent||0}. Не отправлено или остановлено: ${blocked}. Обновите предпросмотр для актуального списка.`);
   }catch(error){renderActsScanDialog(error.message||"Рассылка не выполнена.")}
@@ -2612,7 +2618,7 @@ window.addEventListener("DOMContentLoaded",()=>{
     const b=document.createElement("span");
     b.id="buildMarker";
     b.className="build-marker";
-    b.textContent="v3.6.63";
+    b.textContent="v3.6.64";
     top.appendChild(b);
   }
 });

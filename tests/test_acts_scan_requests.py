@@ -56,7 +56,7 @@ class ActsScanRequestRulesTests(unittest.TestCase):
         self.assertIn("Бухгалтерия закрывает месяц", BODY)
         self.assertEqual(sender_setting("mavis@example.by"), "MAVIS GROUP <mavis@example.by>")
 
-    def test_source_filters_by_task_creator_and_lists_all_bitrix_users(self):
+    def test_source_filters_by_task_creator_and_lists_active_bitrix_users_only(self):
         class Client:
             portal = "https://example.bitrix24.by"
 
@@ -85,7 +85,23 @@ class ActsScanRequestRulesTests(unittest.TestCase):
             scope = await ScanRequestService(Client(), object()).source("2026-12", {"10"})
             self.assertEqual([row["id"] for row in scope["scoped"]], ["77"])
             self.assertEqual(scope["scoped"][0]["creator"], "Постановщик")
-            self.assertEqual([row["name"] for row in scope["creators"]], ["Без задач", "Исполнитель", "Постановщик"])
+            self.assertEqual([row["name"] for row in scope["creators"]], ["Исполнитель", "Постановщик"])
+
+        asyncio.run(check())
+
+    def test_history_check_does_not_use_unsupported_comment_text_filter(self):
+        class Client:
+            async def call(self, method, params=None):
+                self.method = method
+                self.params = params or {}
+                return {"result": []}
+
+        async def check():
+            client = Client()
+            state = await ScanRequestService(client, object()).task_state({"ID": "77"})
+            self.assertEqual(state, "ready")
+            self.assertEqual(client.method, "task.commentitem.getlist")
+            self.assertNotIn("FILTER", client.params)
 
         asyncio.run(check())
 
@@ -131,7 +147,7 @@ class ActsScanRequestRulesTests(unittest.TestCase):
             client, storage = Client(), Storage()
             service = ScanRequestService(client, storage)
             with patch("app.acts_scan_requests.settings", SimpleNamespace(acts_scan_email_from="mavis@example.by")):
-                result = await service.send_one("77", "2026-12", {"15"}, {"5": "На подписи"}, "director")
+                result = await service.send_one("77", "2026-12", {"15"}, {"5": "На подписи"}, "director", "Изменённый текст письма")
             self.assertEqual(result["status"], "sent")
             activity = next(params for method, params in client.calls if method == "crm.activity.add")
             fields = activity["fields"]
@@ -139,6 +155,7 @@ class ActsScanRequestRulesTests(unittest.TestCase):
             self.assertEqual(fields["COMMUNICATIONS"][0]["VALUE"], "client@example.by")
             self.assertEqual(fields["STORAGE_ELEMENT_IDS"], ["n901"])
             self.assertEqual(fields["SETTINGS"]["MESSAGE_FROM"], "MAVIS GROUP <mavis@example.by>")
+            self.assertEqual(fields["DESCRIPTION"], "Изменённый текст письма")
 
         asyncio.run(check())
 

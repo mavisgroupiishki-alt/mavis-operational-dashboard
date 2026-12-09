@@ -27,6 +27,7 @@ BODY = (
     "Бухгалтерия закрывает месяц и просит нас собрать акты как можно быстрее, будем вам очень "
     "благодарны, если ответным письмом отправите скан/фото!"
 )
+MAX_BODY_LENGTH = 4000
 EXCLUDED_STAGES = {"скан есть", "архив", "новая", "сделано", "оплачено"}
 MAX_SEND = 50
 _send_lock = asyncio.Lock()
@@ -176,6 +177,7 @@ class SendRequest(BaseModel):
     month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     creator_ids: list[str] = Field(min_length=1, max_length=100)
     task_ids: list[str] = Field(min_length=1, max_length=MAX_SEND)
+    body: str = Field(min_length=1, max_length=MAX_BODY_LENGTH)
     confirmed: bool = False
 
 
@@ -197,11 +199,10 @@ class ScanRequestService:
             str(task_value(stage, "ID", "id")): clean(task_value(stage, "TITLE", "title", "NAME", "name"))
             for stage in stages_raw if isinstance(stage, Mapping)
         }
-        users = meta.get("users") or {}
         people = {
             str(row.get("id") or ""): clean(row.get("name"))
             for row in (meta.get("user_options") or [])
-            if isinstance(row, Mapping) and str(row.get("id") or "").strip() and clean(row.get("name"))
+            if isinstance(row, Mapping) and row.get("active") and str(row.get("id") or "").strip() and clean(row.get("name"))
         }
         scoped: list[dict[str, Any]] = []
         excluded: list[dict[str, Any]] = []
@@ -209,9 +210,7 @@ class ScanRequestService:
             if not created_date(task).startswith(month):
                 continue
             person_id = creator_id(task)
-            if person_id:
-                people[person_id] = str(users.get(person_id) or f"ID {person_id}")
-            if not person_id or person_id not in selected_creator_ids:
+            if not person_id or person_id not in people or person_id not in selected_creator_ids:
                 continue
             task_stage = stage_names.get(stage_id(task), "Без стадии")
             row = self.row(task, task_stage, people.get(person_id) or f"ID {person_id}")
@@ -223,7 +222,11 @@ class ScanRequestService:
             {"id": key, "name": name, "selected": key in selected_creator_ids}
             for key, name in sorted(people.items(), key=lambda item: item[1].casefold())
         ]
-        return {"stage_names": stage_names, "creators": creators, "scoped": scoped, "excluded": excluded}
+        return {
+            "stage_names": stage_names, "creators": creators,
+            "selected": sorted(selected_creator_ids.intersection(people)),
+            "scoped": scoped, "excluded": excluded,
+        }
 
     def row(self, task: Mapping[str, Any], task_stage: str, creator_name: str) -> dict[str, Any]:
         ident = task_id(task)
@@ -251,7 +254,6 @@ class ScanRequestService:
         try:
             payload = await self.client.call("task.commentitem.getlist", {
                 "TASKID": int(ident), "ORDER": {"ID": "DESC"},
-                "FILTER": {"%POST_MESSAGE": "[MAVIS_DASHBOARD_SCAN_REQUEST"},
             })
         except Exception as exc:
             raise ValueError("Не удалось проверить историю рассылки задачи.") from exc
@@ -335,6 +337,7 @@ class ScanRequestService:
 
     async def preview(self, month: str, creator_ids: set[str]) -> dict[str, Any]:
         scope = await self.source(month, creator_ids)
+        creator_ids = set(scope["selected"])
         if not creator_ids:
             return {"ok": True, "month": month, "creators": scope["creators"], "selected": [], "ready": [], "blocked": [], "excluded": [], "subject": SUBJECT, "body": BODY, "sending_available": bool(settings.acts_scan_email_from)}
         semaphore = asyncio.Semaphore(4)
@@ -364,7 +367,7 @@ class ScanRequestService:
         rows = rows if isinstance(rows, list) else []
         self.storage.set_setting(AUDIT_KEY, [entry, *rows][:1000])
 
-    async def send_one(self, task_identifier: str, month: str, creator_ids: set[str], stage_names: Mapping[str, str], actor: str) -> dict[str, Any]:
+    async def send_one(self, task_identifier: str, month: str, creator_ids: set[str], stage_names: Mapping[str, str], actor: str, body: str = BODY) -> dict[str, Any]:
         prepared = await self.prepare(task_identifier, month, creator_ids, stage_names)
         if not prepared.get("ok"):
             return {"task_id": task_identifier, "status": "blocked", "reason": prepared.get("reason")}
@@ -382,7 +385,7 @@ class ScanRequestService:
             ]))
             deal = prepared["recipient"]["deal"]
             await self.client.call("crm.activity.add", {"fields": {
-                "TYPE_ID": 4, "SUBJECT": SUBJECT, "DESCRIPTION": BODY, "DESCRIPTION_TYPE": 1,
+                "TYPE_ID": 4, "SUBJECT": SUBJECT, "DESCRIPTION": body, "DESCRIPTION_TYPE": 1,
                 "DIRECTION": 2, "OWNER_TYPE_ID": 2, "OWNER_ID": int(prepared["deal_id"]),
                 "RESPONSIBLE_ID": int(deal.get("ASSIGNED_BY_ID") or 0), "COMPLETED": "Y",
                 "SETTINGS": {"MESSAGE_FROM": sender_setting(settings.acts_scan_email_from)},
@@ -442,6 +445,7 @@ def register(app, client, storage, require_full, request_identity):
         actor = f"Bitrix user {identity.user_id}" if identity else "dashboard full access"
         async with _send_lock:
             scope = await service.source(body.month, creator_ids)
+            creator_ids = set(scope["selected"])
             permitted = {row["id"] for row in scope["scoped"]}
             requested = [ident for ident in task_ids if ident in permitted]
             if not requested:
@@ -449,7 +453,7 @@ def register(app, client, storage, require_full, request_identity):
             results: list[dict[str, Any]] = []
             consecutive_errors = 0
             for ident in requested:
-                result = await service.send_one(ident, body.month, creator_ids, scope["stage_names"], actor)
+                result = await service.send_one(ident, body.month, creator_ids, scope["stage_names"], actor, body.body.strip())
                 results.append(result)
                 if result.get("status") == "sent":
                     consecutive_errors = 0
