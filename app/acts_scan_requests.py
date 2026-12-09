@@ -235,6 +235,7 @@ class ScanRequestService:
             "id": ident, "title": title(task), "stage": task_stage,
             "creator_id": creator_id(task), "creator": creator_name,
             "created_at": created_date(task), "deal_id": linked_deal_id(task),
+            "chat_id": str(task_value(task, "CHAT_ID", "chatId", "chat_id") or "").strip(),
             "url": f"{self.client.portal}/workgroups/group/{ACTS_PROJECT_ID}/tasks/task/view/{ident}/" if ident else "",
         }
 
@@ -295,7 +296,45 @@ class ScanRequestService:
         except (httpx.HTTPError, TypeError, ValueError) as exc:
             return [], f"Не удалось получить файлы из чата задачи: {clean(exc) or 'сервис недоступен'}."
 
-    async def resolve_attachment(self, task: Mapping[str, Any]) -> tuple[dict[str, str] | None, str]:
+    async def resolve_chat_files_batch(self, rows: list[Mapping[str, Any]]) -> dict[str, list[dict[str, str]]]:
+        """Prefetch task-chat files in two Bitrix batch calls through the bridge.
+
+        It is a preview-only optimization.  A failed batch deliberately falls
+        back to the single-task verifier, which remains the final authority.
+        """
+        if not settings.acts_task_files_bridge_url or not settings.acts_task_files_bridge_token:
+            return {}
+        tasks = [
+            {"task_id": int(str(row.get("id") or "")), "chat_id": int(str(row.get("chat_id") or ""))}
+            for row in rows
+            if str(row.get("id") or "").isdigit() and str(row.get("chat_id") or "").isdigit()
+        ][:50]
+        if not tasks:
+            return {}
+        try:
+            async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as session:
+                response = await session.post(
+                    f"{settings.acts_task_files_bridge_url}/api/internal/acts-task-files",
+                    headers={"X-Mavis-Acts-Bridge": settings.acts_task_files_bridge_token},
+                    json={"tasks": tasks},
+                )
+            response.raise_for_status()
+            payload = response.json()
+            raw = payload.get("files_by_task") if isinstance(payload, Mapping) else None
+            if not isinstance(raw, Mapping):
+                return {}
+            return {
+                str(task_ident): [
+                    {"id": str(file.get("id") or "").strip(), "name": clean(file.get("name"))}
+                    for file in files if isinstance(file, Mapping) and str(file.get("id") or "").strip().isdigit()
+                ]
+                for task_ident, files in raw.items()
+                if str(task_ident).isdigit() and isinstance(files, list)
+            }
+        except (httpx.HTTPError, TypeError, ValueError):
+            return {}
+
+    async def resolve_attachment(self, task: Mapping[str, Any], prefetched_chat_files: list[dict[str, str]] | None = None) -> tuple[dict[str, str] | None, str]:
         attached = extract_attachment_ids(task_value(task, "UF_TASK_WEBDAV_FILES", "ufTaskWebdavFiles"))
 
         async def one(attached_id: str) -> dict[str, str] | None:
@@ -312,10 +351,13 @@ class ScanRequestService:
 
         files = [row for row in await asyncio.gather(*(one(value) for value in attached)) if row]
         if not files:
-            chat_files, chat_error = await self.resolve_chat_files(task)
-            if chat_error:
-                return None, chat_error
-            files = chat_files
+            if prefetched_chat_files is not None:
+                files = prefetched_chat_files
+            else:
+                chat_files, chat_error = await self.resolve_chat_files(task)
+                if chat_error:
+                    return None, chat_error
+                files = chat_files
         return select_attachment(files, title(task))
 
     async def resolve_recipient(self, deal_id: str) -> tuple[dict[str, Any] | None, str]:
@@ -345,7 +387,7 @@ class ScanRequestService:
             return None, "У контакта несколько e-mail: выберите основной адрес в CRM."
         return None, "В связанной сделке нет единственного e-mail компании или контакта."
 
-    async def prepare(self, task_identifier: str, month: str, creator_ids: set[str], stage_names: Mapping[str, str]) -> dict[str, Any]:
+    async def prepare(self, task_identifier: str, month: str, creator_ids: set[str], stage_names: Mapping[str, str], prefetched_chat_files: list[dict[str, str]] | None = None) -> dict[str, Any]:
         try:
             task = await self.load_fresh_task(task_identifier)
             if not created_date(task).startswith(month):
@@ -358,7 +400,7 @@ class ScanRequestService:
             state = await self.task_state(task)
             if state != "ready":
                 return {"ok": False, "reason": "Письмо уже отправлено." if state == "already-sent" else "Отправка уже начата и ждёт ручной сверки."}
-            attachment, attachment_error = await self.resolve_attachment(task)
+            attachment, attachment_error = await self.resolve_attachment(task, prefetched_chat_files)
             if not attachment:
                 return {"ok": False, "reason": attachment_error}
             deal_id = linked_deal_id(task)
@@ -374,14 +416,17 @@ class ScanRequestService:
         creator_ids = set(scope["selected"])
         if not creator_ids:
             return {"ok": True, "month": month, "creators": scope["creators"], "selected": [], "ready": [], "blocked": [], "excluded": [], "subject": SUBJECT, "body": BODY, "sending_available": bool(settings.acts_scan_email_from)}
-        # Chat files require a read through the IM-enabled bridge.  Six workers
-        # keep the preview responsive for a normal monthly set without turning
-        # one button press into an unbounded Bitrix burst.
+        # The chat bridge batches these reads into two Bitrix REST requests.
+        # We still verify every task fresh below before presenting it.
+        prefetched_chat_files = await self.resolve_chat_files_batch(scope["scoped"])
         semaphore = asyncio.Semaphore(6)
 
         async def check(row: dict[str, Any]) -> dict[str, Any]:
             async with semaphore:
-                prepared = await self.prepare(row["id"], month, creator_ids, scope["stage_names"])
+                prepared = await self.prepare(
+                    row["id"], month, creator_ids, scope["stage_names"],
+                    prefetched_chat_files=prefetched_chat_files.get(row["id"]),
+                )
             if prepared.get("ok"):
                 return {**row, "email": mask_email(prepared["recipient"]["email"]), "recipient_source": prepared["recipient"]["source"], "file": prepared["attachment"]["name"]}
             return {**row, "reason": prepared.get("reason") or "Не удалось проверить задачу."}

@@ -175,6 +175,22 @@ class ActsScanRequestRulesTests(unittest.TestCase):
 
         asyncio.run(check())
 
+    def test_preview_attachment_uses_batch_prefetched_chat_file(self):
+        class Client:
+            portal = "https://example.bitrix24.by"
+
+        async def check():
+            service = ScanRequestService(Client(), object())
+            with patch.object(service, "resolve_chat_files", side_effect=AssertionError("single-task bridge must not run")):
+                file, reason = await service.resolve_attachment(
+                    {"ID": "77", "TITLE": "Акт 200"},
+                    prefetched_chat_files=[{"id": "901", "name": "Акт 200.pdf"}],
+                )
+            self.assertEqual(file, {"id": "901", "name": "Акт 200.pdf"})
+            self.assertEqual(reason, "")
+
+        asyncio.run(check())
+
 
 if __name__ == "__main__":
     unittest.main()
