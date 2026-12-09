@@ -56,6 +56,39 @@ class ActsScanRequestRulesTests(unittest.TestCase):
         self.assertIn("Бухгалтерия закрывает месяц", BODY)
         self.assertEqual(sender_setting("mavis@example.by"), "MAVIS GROUP <mavis@example.by>")
 
+    def test_source_filters_by_task_creator_and_lists_all_bitrix_users(self):
+        class Client:
+            portal = "https://example.bitrix24.by"
+
+            async def call(self, method, params=None):
+                if method != "task.stages.get":
+                    raise AssertionError(method)
+                return {"result": [{"ID": "5", "TITLE": "На подписи"}]}
+
+            async def acts_tasks_for_month(self, project_id, month):
+                return [{
+                    "ID": "77", "TITLE": "Акт 200", "CREATED_DATE": "2026-12-02T10:00:00+03:00",
+                    "CREATED_BY": "10", "RESPONSIBLE_ID": "20", "STAGE_ID": "5",
+                }]
+
+            async def meta(self):
+                return {
+                    "users": {"10": "Постановщик", "20": "Исполнитель", "30": "Без задач"},
+                    "user_options": [
+                        {"id": "10", "name": "Постановщик", "active": True},
+                        {"id": "20", "name": "Исполнитель", "active": True},
+                        {"id": "30", "name": "Без задач", "active": False},
+                    ],
+                }
+
+        async def check():
+            scope = await ScanRequestService(Client(), object()).source("2026-12", {"10"})
+            self.assertEqual([row["id"] for row in scope["scoped"]], ["77"])
+            self.assertEqual(scope["scoped"][0]["creator"], "Постановщик")
+            self.assertEqual([row["name"] for row in scope["creators"]], ["Без задач", "Исполнитель", "Постановщик"])
+
+        asyncio.run(check())
+
     def test_send_uses_crm_email_activity_with_the_task_attachment(self):
         class Client:
             portal = "https://example.bitrix24.by"
@@ -68,7 +101,7 @@ class ActsScanRequestRulesTests(unittest.TestCase):
                 if method == "tasks.task.get":
                     return {"result": {"task": {
                         "ID": "77", "TITLE": "Акт 200", "GROUP_ID": "36", "CREATED_DATE": "2026-12-02T10:00:00+03:00",
-                        "RESPONSIBLE_ID": "15", "STAGE_ID": "5", "UF_CRM_TASK": ["D_500"], "UF_TASK_WEBDAV_FILES": ["n901"],
+                        "CREATED_BY": "15", "RESPONSIBLE_ID": "27", "STAGE_ID": "5", "UF_CRM_TASK": ["D_500"], "UF_TASK_WEBDAV_FILES": ["n901"],
                     }}}
                 if method == "task.commentitem.getlist":
                     return {"result": []}

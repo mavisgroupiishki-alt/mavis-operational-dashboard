@@ -51,8 +51,8 @@ def task_id(task: Mapping[str, Any]) -> str:
     return str(task_value(task, "ID", "id") or "").strip()
 
 
-def responsible_id(task: Mapping[str, Any]) -> str:
-    return str(task_value(task, "RESPONSIBLE_ID", "responsibleId", "responsible_id") or "").strip()
+def creator_id(task: Mapping[str, Any]) -> str:
+    return str(task_value(task, "CREATED_BY", "createdBy", "created_by") or "").strip()
 
 
 def created_date(task: Mapping[str, Any]) -> str:
@@ -87,7 +87,7 @@ def sender_setting(value: str) -> str:
     return value if "<" in value and ">" in value else f"MAVIS GROUP <{value}>"
 
 
-def parse_responsible_ids(value: str) -> set[str]:
+def parse_creator_ids(value: str) -> set[str]:
     return {item.strip() for item in str(value or "").split(",") if item.strip().isdigit()}
 
 
@@ -174,7 +174,7 @@ def comments_from_payload(payload: Any) -> list[str]:
 
 class SendRequest(BaseModel):
     month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
-    responsible_ids: list[str] = Field(min_length=1, max_length=100)
+    creator_ids: list[str] = Field(min_length=1, max_length=100)
     task_ids: list[str] = Field(min_length=1, max_length=MAX_SEND)
     confirmed: bool = False
 
@@ -184,7 +184,7 @@ class ScanRequestService:
         self.client = client
         self.storage = storage
 
-    async def source(self, month: str, selected_responsible_ids: set[str]) -> dict[str, Any]:
+    async def source(self, month: str, selected_creator_ids: set[str]) -> dict[str, Any]:
         stages_payload, tasks, meta = await asyncio.gather(
             self.client.call("task.stages.get", {"entityId": ACTS_PROJECT_ID}),
             self.client.acts_tasks_for_month(ACTS_PROJECT_ID, month),
@@ -198,16 +198,20 @@ class ScanRequestService:
             for stage in stages_raw if isinstance(stage, Mapping)
         }
         users = meta.get("users") or {}
-        people: dict[str, str] = {}
+        people = {
+            str(row.get("id") or ""): clean(row.get("name"))
+            for row in (meta.get("user_options") or [])
+            if isinstance(row, Mapping) and str(row.get("id") or "").strip() and clean(row.get("name"))
+        }
         scoped: list[dict[str, Any]] = []
         excluded: list[dict[str, Any]] = []
         for task in tasks or []:
             if not created_date(task).startswith(month):
                 continue
-            person_id = responsible_id(task)
+            person_id = creator_id(task)
             if person_id:
                 people[person_id] = str(users.get(person_id) or f"ID {person_id}")
-            if not person_id or person_id not in selected_responsible_ids:
+            if not person_id or person_id not in selected_creator_ids:
                 continue
             task_stage = stage_names.get(stage_id(task), "Без стадии")
             row = self.row(task, task_stage, people.get(person_id) or f"ID {person_id}")
@@ -215,17 +219,17 @@ class ScanRequestService:
                 excluded.append({**row, "reason": f"Стадия «{task_stage}» исключена"})
             else:
                 scoped.append(row)
-        responsibles = [
-            {"id": key, "name": name, "selected": key in selected_responsible_ids}
+        creators = [
+            {"id": key, "name": name, "selected": key in selected_creator_ids}
             for key, name in sorted(people.items(), key=lambda item: item[1].casefold())
         ]
-        return {"stage_names": stage_names, "responsibles": responsibles, "scoped": scoped, "excluded": excluded}
+        return {"stage_names": stage_names, "creators": creators, "scoped": scoped, "excluded": excluded}
 
-    def row(self, task: Mapping[str, Any], task_stage: str, responsible_name: str) -> dict[str, Any]:
+    def row(self, task: Mapping[str, Any], task_stage: str, creator_name: str) -> dict[str, Any]:
         ident = task_id(task)
         return {
             "id": ident, "title": title(task), "stage": task_stage,
-            "responsible_id": responsible_id(task), "responsible": responsible_name,
+            "creator_id": creator_id(task), "creator": creator_name,
             "created_at": created_date(task), "deal_id": linked_deal_id(task),
             "url": f"{self.client.portal}/workgroups/group/{ACTS_PROJECT_ID}/tasks/task/view/{ident}/" if ident else "",
         }
@@ -305,13 +309,13 @@ class ScanRequestService:
             return None, "У контакта несколько e-mail: выберите основной адрес в CRM."
         return None, "В связанной сделке нет единственного e-mail компании или контакта."
 
-    async def prepare(self, task_identifier: str, month: str, responsible_ids: set[str], stage_names: Mapping[str, str]) -> dict[str, Any]:
+    async def prepare(self, task_identifier: str, month: str, creator_ids: set[str], stage_names: Mapping[str, str]) -> dict[str, Any]:
         try:
             task = await self.load_fresh_task(task_identifier)
             if not created_date(task).startswith(month):
                 return {"ok": False, "reason": "Задача создана вне выбранного месяца."}
-            if responsible_id(task) not in responsible_ids:
-                return {"ok": False, "reason": "У задачи изменился ответственный."}
+            if creator_id(task) not in creator_ids:
+                return {"ok": False, "reason": "У задачи изменился постановщик."}
             stage = stage_names.get(stage_id(task), "Без стадии")
             if is_excluded_stage(stage):
                 return {"ok": False, "reason": f"Задача перешла в исключённую стадию «{stage}»."}
@@ -329,15 +333,15 @@ class ScanRequestService:
         except Exception as exc:
             return {"ok": False, "reason": clean(exc) or "Не удалось проверить задачу."}
 
-    async def preview(self, month: str, responsible_ids: set[str]) -> dict[str, Any]:
-        scope = await self.source(month, responsible_ids)
-        if not responsible_ids:
-            return {"ok": True, "month": month, "responsibles": scope["responsibles"], "selected": [], "ready": [], "blocked": [], "excluded": [], "subject": SUBJECT, "body": BODY, "sending_available": bool(settings.acts_scan_email_from)}
+    async def preview(self, month: str, creator_ids: set[str]) -> dict[str, Any]:
+        scope = await self.source(month, creator_ids)
+        if not creator_ids:
+            return {"ok": True, "month": month, "creators": scope["creators"], "selected": [], "ready": [], "blocked": [], "excluded": [], "subject": SUBJECT, "body": BODY, "sending_available": bool(settings.acts_scan_email_from)}
         semaphore = asyncio.Semaphore(4)
 
         async def check(row: dict[str, Any]) -> dict[str, Any]:
             async with semaphore:
-                prepared = await self.prepare(row["id"], month, responsible_ids, scope["stage_names"])
+                prepared = await self.prepare(row["id"], month, creator_ids, scope["stage_names"])
             if prepared.get("ok"):
                 return {**row, "email": mask_email(prepared["recipient"]["email"]), "recipient_source": prepared["recipient"]["source"], "file": prepared["attachment"]["name"]}
             return {**row, "reason": prepared.get("reason") or "Не удалось проверить задачу."}
@@ -346,8 +350,8 @@ class ScanRequestService:
         ready = [row for row in results if "reason" not in row]
         blocked = [row for row in results if "reason" in row]
         return {
-            "ok": True, "month": month, "responsibles": scope["responsibles"],
-            "selected": sorted(responsible_ids), "ready": ready, "blocked": blocked, "excluded": scope["excluded"],
+            "ok": True, "month": month, "creators": scope["creators"],
+            "selected": sorted(creator_ids), "ready": ready, "blocked": blocked, "excluded": scope["excluded"],
             "subject": SUBJECT, "body": BODY, "sending_available": bool(settings.acts_scan_email_from),
             "sending_reason": "На сервере не настроен ACTS_SCAN_EMAIL_FROM." if not settings.acts_scan_email_from else "",
         }
@@ -360,8 +364,8 @@ class ScanRequestService:
         rows = rows if isinstance(rows, list) else []
         self.storage.set_setting(AUDIT_KEY, [entry, *rows][:1000])
 
-    async def send_one(self, task_identifier: str, month: str, responsible_ids: set[str], stage_names: Mapping[str, str], actor: str) -> dict[str, Any]:
-        prepared = await self.prepare(task_identifier, month, responsible_ids, stage_names)
+    async def send_one(self, task_identifier: str, month: str, creator_ids: set[str], stage_names: Mapping[str, str], actor: str) -> dict[str, Any]:
+        prepared = await self.prepare(task_identifier, month, creator_ids, stage_names)
         if not prepared.get("ok"):
             return {"task_id": task_identifier, "status": "blocked", "reason": prepared.get("reason")}
         task = prepared["task"]
@@ -413,11 +417,11 @@ def register(app, client, storage, require_full, request_identity):
     service = ScanRequestService(client, storage)
 
     @app.get("/api/acts-scan-request/preview")
-    async def acts_scan_request_preview(request: Request, month: str = "", responsible_ids: str = ""):
+    async def acts_scan_request_preview(request: Request, month: str = "", creator_ids: str = ""):
         require_full(request)
         selected_month = valid_month(month, datetime.now().strftime("%Y-%m"))
         try:
-            return await service.preview(selected_month, parse_responsible_ids(responsible_ids))
+            return await service.preview(selected_month, parse_creator_ids(creator_ids))
         except Exception as exc:
             raise HTTPException(503, "Не удалось подготовить рассылку актов.") from exc
 
@@ -430,14 +434,14 @@ def register(app, client, storage, require_full, request_identity):
             raise HTTPException(400, "Перед запуском подтвердите отправку.")
         if not settings.acts_scan_email_from:
             raise HTTPException(503, "На сервере не настроен ACTS_SCAN_EMAIL_FROM.")
-        responsible_ids = {str(value).strip() for value in body.responsible_ids if str(value).strip().isdigit()}
+        creator_ids = {str(value).strip() for value in body.creator_ids if str(value).strip().isdigit()}
         task_ids = list(dict.fromkeys(str(value).strip() for value in body.task_ids if str(value).strip().isdigit()))
-        if not responsible_ids or not task_ids:
-            raise HTTPException(400, "Выберите ответственных и хотя бы одну проверенную задачу.")
+        if not creator_ids or not task_ids:
+            raise HTTPException(400, "Выберите постановщиков и хотя бы одну проверенную задачу.")
         identity = request_identity(request)
         actor = f"Bitrix user {identity.user_id}" if identity else "dashboard full access"
         async with _send_lock:
-            scope = await service.source(body.month, responsible_ids)
+            scope = await service.source(body.month, creator_ids)
             permitted = {row["id"] for row in scope["scoped"]}
             requested = [ident for ident in task_ids if ident in permitted]
             if not requested:
@@ -445,7 +449,7 @@ def register(app, client, storage, require_full, request_identity):
             results: list[dict[str, Any]] = []
             consecutive_errors = 0
             for ident in requested:
-                result = await service.send_one(ident, body.month, responsible_ids, scope["stage_names"], actor)
+                result = await service.send_one(ident, body.month, creator_ids, scope["stage_names"], actor)
                 results.append(result)
                 if result.get("status") == "sent":
                     consecutive_errors = 0
