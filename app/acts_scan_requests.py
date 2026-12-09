@@ -374,7 +374,10 @@ class ScanRequestService:
         creator_ids = set(scope["selected"])
         if not creator_ids:
             return {"ok": True, "month": month, "creators": scope["creators"], "selected": [], "ready": [], "blocked": [], "excluded": [], "subject": SUBJECT, "body": BODY, "sending_available": bool(settings.acts_scan_email_from)}
-        semaphore = asyncio.Semaphore(4)
+        # Chat files require a read through the IM-enabled bridge.  Six workers
+        # keep the preview responsive for a normal monthly set without turning
+        # one button press into an unbounded Bitrix burst.
+        semaphore = asyncio.Semaphore(6)
 
         async def check(row: dict[str, Any]) -> dict[str, Any]:
             async with semaphore:
